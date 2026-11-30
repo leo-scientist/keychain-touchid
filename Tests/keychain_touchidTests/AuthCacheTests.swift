@@ -128,3 +128,46 @@ import Testing
         #expect(AuthCache.recordID(for: item) == ItemID(service: "keychain-touchid-cache:kt-test", account: "sam"))
     }
 }
+
+/// A reuse-window record is a Keychain item that any process running as the user can write.
+@Suite struct AuthCacheRandomInputTests {
+    private static let now = Date(timeIntervalSince1970: 1_000_000)
+    private static let session = SessionScope(sessionID: 100, leaderStartedAt: 1_000, terminal: 7)
+
+    private let item = ItemID(service: "kt-test", account: "sam")
+
+    @Test func aForgedRecordIsNeverFreshOutsideTheWindowOrSession() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let store = FakeStore()
+            let window = random.int(in: 1...Settings.maxCacheSeconds)
+            let cache = AuthCache(records: store, window: window, session: Self.session, now: { Self.now })
+
+            store.secrets[AuthCache.recordID(for: item)] = forgedRecord(&random, window: window)
+
+            guard let record = cache.freshRecord(for: item) else {
+                continue
+            }
+
+            try #require(record.session == Self.session, "seed \(random.seed)")
+            try #require((0...window).contains(cache.age(of: record)), "seed \(random.seed)")
+        }
+    }
+
+    private func forgedRecord(_ random: inout RandomInput, window: Int) -> [UInt8] {
+        let current = Int(Self.now.timeIntervalSince1970)
+        let createdAt = random.element(of: [
+            Int.min, Int.max, current, current - window, current - window - 1, current + 1,
+            random.int(in: Int.min...Int.max),
+        ])
+        let terminal = random.element(of: [7, 8, UInt32.max])
+        let hash = Data(random.bytes(upTo: 40)).base64EncodedString()
+        let json = """
+            {"createdAt":\(createdAt),"session":{"sessionID":100,"leaderStartedAt":1000,"terminal":\(terminal)},\
+            "secretHash":"\(hash)"}
+            """
+
+        return random.element(of: [bytes(json), random.bytes(upTo: 200), Array(bytes(json).dropLast())])
+    }
+}

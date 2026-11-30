@@ -475,3 +475,57 @@ private final class FakeSuccessor: Successor {
         }
     }
 }
+
+@Suite struct HandoverRecordRandomInputTests {
+    @Test func anyRecordSurvivesTheRoundTrip() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let item = ItemID(service: random.safeText(scalars: 1...40), account: random.safeText(scalars: 1...40))
+            let secret = [0x01] + random.bytes(upTo: 4096)
+            let decoded = try HandoverRecord.decode(HandoverRecord.encode(secret, for: item))
+
+            try #require(decoded.item == item && decoded.secret == secret, "seed \(random.seed)")
+        }
+    }
+
+    @Test func damagedRecordsAreRefusedOrStillValid() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let bytes = damagedRecord(&random)
+
+            do {
+                let decoded = try HandoverRecord.decode(bytes)
+
+                try #require(
+                    (try? Arguments.item(service: decoded.item.service, account: decoded.item.account)) != nil,
+                    "seed \(random.seed)"
+                )
+                try #require((1...SecretInput.maxPipedBytes).contains(decoded.secret.count), "seed \(random.seed)")
+            } catch is HandoverError {
+                continue
+            }
+        }
+    }
+
+    private func damagedRecord(_ random: inout RandomInput) -> [UInt8] {
+        let item = ItemID(service: random.text(upTo: 20), account: random.text(upTo: 20))
+        let record = HandoverRecord.encode(random.bytes(upTo: 64), for: item)
+        let position = random.int(in: 0...record.count)
+        let fullLength: [UInt8] = [0xFF, 0xFF, 0xFF, 0xFF]
+
+        switch random.int(in: 0...4) {
+        case 0:
+            return random.bytes(upTo: 200)
+        case 1:
+            return Array(record.prefix(position))
+        case 2:
+            return record + random.bytes(upTo: 8)
+        case 3:
+            return Array(record.prefix(position)) + fullLength + Array(record.dropFirst(position + fullLength.count))
+        default:
+            return record.enumerated().map { index, byte in index == position ? ~byte : byte }
+        }
+    }
+}

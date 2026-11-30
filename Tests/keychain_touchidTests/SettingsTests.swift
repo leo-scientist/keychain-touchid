@@ -187,3 +187,51 @@ import Testing
         return path
     }
 }
+
+@Suite struct SettingsRandomInputTests {
+    @Test func anyTextIsRefusedOrGivesValuesInRange() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let text = (0..<random.int(in: 0...30)).map { _ in randomToken(&random) }.joined()
+
+            do {
+                let settings = try Settings.parse(text)
+
+                try #require((0...Settings.maxCacheSeconds).contains(settings.cacheSeconds), "seed \(random.seed)")
+            } catch is SettingsError {
+                continue
+            }
+        }
+    }
+
+    @Test func validSettingsAreReadBackWhateverTheLayout() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let expected = Settings(
+                cacheSeconds: random.int(in: 0...Settings.maxCacheSeconds),
+                policy: random.element(of: [.any, .biometry])
+            )
+            let lines = [
+                "cache_seconds\(space(&random))=\(space(&random))\(expected.cacheSeconds)",
+                "policy\(space(&random))=\(space(&random))\(expected.policy.rawValue)",
+            ].map { $0 + (random.bool() ? "" : " # \(random.safeText(scalars: 0...20))") }
+            let filler = (0..<random.int(in: 0...3)).map { _ in random.element(of: ["", "   ", "# a comment"]) }
+            let text = (random.bool() ? lines : Array(lines.reversed())) + filler
+
+            try #require(try Settings.parse(text.joined(separator: "\n")) == expected, "seed \(random.seed)")
+        }
+    }
+
+    private func randomToken(_ random: inout RandomInput) -> String {
+        random.element(of: [
+            "cache_seconds", "policy", "any", "biometry", "=", " ", "\t", "\n", "\r\n", "#", "-", "+",
+            String(random.int(in: Int.min...Int.max)), "99999999999999999999", random.text(upTo: 8),
+        ])
+    }
+
+    private func space(_ random: inout RandomInput) -> String {
+        random.element(of: ["", " ", "\t", "  "])
+    }
+}

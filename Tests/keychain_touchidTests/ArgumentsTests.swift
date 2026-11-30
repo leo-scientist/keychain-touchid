@@ -126,3 +126,47 @@ private func parse(_ arguments: [String], defaultAccount: String? = "sam") throw
         #expect(!Arguments.isVersionRequest(["get", "--version"]))
     }
 }
+
+/// Any process running as the user can start `keytap` with any arguments.
+@Suite struct ArgumentsRandomInputTests {
+    @Test func acceptedNamesCannotDisguiseThePrompt() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let service = random.element(of: [AuthCache.servicePrefix, ""]) + randomName(&random)
+            let account = randomName(&random)
+
+            guard let item = try? Arguments.item(service: service, account: account) else {
+                continue
+            }
+
+            try #require(item == ItemID(service: service, account: account), "seed \(random.seed)")
+            try #require(!service.hasPrefix(AuthCache.servicePrefix), "seed \(random.seed)")
+
+            for name in [service, account] {
+                try #require(!name.isEmpty && !canDisguise(name), "seed \(random.seed)")
+                try #require(name.unicodeScalars.count <= Arguments.maxNameLength, "seed \(random.seed)")
+            }
+        }
+    }
+
+    @Test func anyCommandLineIsParsedOrRefusedWithAMessageThatCannotDisguise() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let arguments = (0..<random.int(in: 0...4)).map { _ in
+                random.element(of: ["get", "set", "delete", "list", "--no-cache", "--", "-x", randomName(&random)])
+            }
+
+            do {
+                _ = try parse(arguments)
+            } catch let error as UsageError {
+                try #require(!canDisguise(error.message), "seed \(random.seed)")
+            }
+        }
+    }
+
+    private func randomName(_ random: inout RandomInput) -> String {
+        random.bool() ? random.safeText(scalars: 0...140) : random.text(upTo: 140)
+    }
+}

@@ -72,16 +72,25 @@ enum ProcessAncestry {
         var buffer = [UInt8](repeating: 0, count: Int(limit))
         var size = buffer.count
         var name = [CTL_KERN, KERN_PROCARGS2, pid]
-        let countSize = MemoryLayout<Int32>.size
 
-        guard sysctl(&name, UInt32(name.count), &buffer, &size, nil, 0) == 0, size > countSize else {
+        guard sysctl(&name, UInt32(name.count), &buffer, &size, nil, 0) == 0 else {
             return []
         }
 
-        // Layout: the argument count, the executable path padded with zero bytes, then each argument
-        // followed by a zero byte.
+        return arguments(fromProcArgs: Array(buffer.prefix(size)))
+    }
+
+    /// Layout: the argument count, the executable path padded with zero bytes, then each argument followed by a
+    /// zero byte. The arguments are whatever the process was started with.
+    static func arguments(fromProcArgs buffer: [UInt8]) -> [String] {
+        let countSize = MemoryLayout<Int32>.size
+
+        guard buffer.count > countSize else {
+            return []
+        }
+
         let count = buffer.withUnsafeBytes { Int($0.load(as: Int32.self)) }
-        let afterCount = buffer[countSize..<size]
+        let afterCount = buffer[countSize...]
 
         guard count > 0, let pathEnd = afterCount.firstIndex(of: 0) else {
             return []

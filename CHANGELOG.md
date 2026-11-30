@@ -5,6 +5,11 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+### Added
+
+- Property tests with random inputs for everything that reads untrusted input: names and command lines, process
+  names and arguments, reuse-window and hand-over records, the settings file.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
