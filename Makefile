@@ -16,11 +16,16 @@ FORMAT_PATHS := Package.swift Sources Tests
 TESTING_PLUGINS := $(shell xcode-select -p 2>/dev/null)/usr/lib/swift/host/plugins/testing
 TEST_FLAGS := $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
+# The caller's flags are added to the build's. LDFLAGS go to the clang driver that links, so -Wl,… works as usual.
+BUILD_FLAGS := $(foreach flag,$(SWIFTFLAGS),-Xswiftc $(flag)) \
+	$(foreach flag,$(LDFLAGS),-Xswiftc -Xclang-linker -Xswiftc $(flag))
+
 .DEFAULT_GOAL := help
 .PHONY: help build test lint format smoke sign install update verify uninstall purge clean
 
 help:
 	@echo "make build      build the release binary"
+	@echo "                with SWIFTFLAGS=… or LDFLAGS=…: extra flags for the compiler or the linker"
 	@echo "make test       run the tests"
 	@echo "make lint       check formatting and style"
 	@echo "make format     format the sources in place"
@@ -34,7 +39,7 @@ help:
 	@echo "make clean      remove build products"
 
 build:
-	swift build -c release
+	swift build -c release $(BUILD_FLAGS)
 
 test:
 	swift test $(TEST_FLAGS)
