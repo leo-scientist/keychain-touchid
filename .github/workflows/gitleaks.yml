@@ -19,7 +19,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Pinned by digest. Dependabot does not update an image used this way: change the tag and digest by hand.
-      - uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-        with:
-          args: git --redact --verbose .
+      # Run with `docker run`, not `uses: docker://`: that sets HOME, so the image's safe.directory setting is
+      # ignored and git refuses the checkout. gitleaks then still says "no leaks found", so an error it logs
+      # fails the job too.
+      - name: Scan the history
+        env:
+          # Pinned by digest. Dependabot does not update an image used this way: change the tag and digest by hand.
+          IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        run: |
+          docker run --rm --volume "$PWD:/repo:ro" "$IMAGE" git --redact --verbose /repo 2>&1 \
+            | tee "$RUNNER_TEMP/gitleaks.log"
+          if grep -q -F ERR "$RUNNER_TEMP/gitleaks.log"; then
+            exit 1
+          fi
