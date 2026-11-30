@@ -398,6 +398,20 @@ private final class FakeSuccessor: Successor {
         }
     }
 
+    @Test func successorThatCannotBeStartedIsAnError() throws {
+        defer {
+            cleanUp()
+        }
+
+        let notExecutable = try successor(permissions: 0o644)
+
+        try notExecutable.verify()
+
+        #expect(throws: HandoverError.self) {
+            try notExecutable.store(bytes("token"), as: item)
+        }
+    }
+
     @Test func successorThatExitsWithoutReadingIsAnErrorNotACrash() throws {
         defer {
             cleanUp()

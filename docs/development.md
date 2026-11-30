@@ -124,11 +124,27 @@ finds nothing to hand over.
   input: nothing that can disguise the dialog gets through, a damaged record is
   refused, a value out of range is never accepted. Every run draws a new seed,
   and a failure reports it; `KEYTAP_TEST_SEED=<seed> make test` replays it.
-  This takes the place of a fuzzer: Apple's Swift toolchain has no libFuzzer on
-  macOS, and the code depends on macOS-only frameworks.
+- **Fuzzing.** `Tests/keychain_touchidTests/FuzzTarget.swift` is a libFuzzer
+  entry point (`LLVMFuzzerTestOneInput`) over the same parsers. Apple's Swift
+  toolchain cannot link libFuzzer on macOS, and the code depends on macOS-only
+  frameworks, so `FuzzTargetTests` runs it instead on every `make test`: 10,000
+  inputs, half random bytes and half valid inputs with a few bytes changed,
+  without coverage guidance. Swift checks bounds, overflow and exclusive access
+  at run time, so what such a defect would cause is a trap, which the fuzz
+  target reports like a broken invariant.
 
 What automated tests cannot cover is the authentication dialog, the hidden
-prompt and the installation. Those are in the checklist below.
+prompt and the installation. Those are in the checklist below. The decisions
+around them are tested: what counts as a confirmation, and which entry from the
+hidden prompt is accepted. Also left to `make smoke` and the checklist:
+`Main.swift`, which only wires the parts together; opening the login keychain,
+which no test may touch; and failures of system calls that a test cannot
+provoke, such as `sysctl` or `fstat` failing.
+
+The tests were checked against deliberate defects: each security check in turn
+was broken — a guard removed, a condition inverted, a bound moved by one — and
+the suite run. A change to a security check should come with a test that fails
+when the check is broken this way.
 
 To run the suite with a controlling terminal, which exercises the other branch
 of the session-scope test, run `make test` from a terminal tab.

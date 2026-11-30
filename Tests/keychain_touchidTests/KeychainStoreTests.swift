@@ -1,3 +1,4 @@
+import Security
 import Testing
 @testable import keychain_touchid
 
@@ -51,6 +52,31 @@ import Testing
         }
 
         #expect(try store.read(item) == bytes("value-1"))
+    }
+
+    /// The table in docs/keychain.md#operations. A read refused for want of trust or of user interaction must be
+    /// `accessDenied`: the hand-over leaves such a secret where it is, and the reuse window counts it as no record.
+    @Test(arguments: [
+        (errSecItemNotFound, StoreError.notFound),
+        (errSecDuplicateItem, .duplicateItem),
+        (errSecAuthFailed, .accessDenied),
+        (errSecUserCanceled, .accessDenied),
+        (errSecInteractionNotAllowed, .accessDenied),
+        (errSecIO, .unexpected(errSecIO)),
+    ])
+    func keychainStatusesMapAsDocumented(status: OSStatus, expected: StoreError) {
+        #expect(KeychainStore.error(for: status) == expected)
+    }
+
+    /// In a throwaway keychain the refusal comes as `errSecAuthFailed`; on the login keychain it can also be
+    /// `errSecInteractionNotAllowed`, which the table above covers.
+    @Test func readingAnItemThisBuildIsNotTrustedWithIsDenied() throws {
+        try keychain.addUntrustedItem(item)
+
+        #expect(try store.state(of: item) == .own)
+        #expect(throws: StoreError.accessDenied) {
+            try store.read(item)
+        }
     }
 
     @Test func foreignItemIsRecognisedAndLeftAlone() throws {
