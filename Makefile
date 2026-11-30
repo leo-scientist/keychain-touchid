@@ -20,13 +20,18 @@ TEST_FLAGS := $(if $(wildcard $(TESTING_PLUGINS)),-Xswiftc -plugin-path -Xswiftc
 BUILD_FLAGS := $(foreach flag,$(SWIFTFLAGS),-Xswiftc $(flag)) \
 	$(foreach flag,$(LDFLAGS),-Xswiftc -Xclang-linker -Xswiftc $(flag))
 
+# Line coverage of Sources/ that `make coverage` requires; docs/development.md#building-and-testing.
+MIN_COVERAGE := 80
+COVERAGE_REPORT := .build/coverage.lcov
+
 .DEFAULT_GOAL := help
-.PHONY: help build test lint format smoke sign install update verify uninstall purge clean
+.PHONY: help build test coverage lint format smoke sign install update verify uninstall purge clean
 
 help:
 	@echo "make build      build the release binary"
 	@echo "                with SWIFTFLAGS=… or LDFLAGS=…: extra flags for the compiler or the linker"
 	@echo "make test       run the tests"
+	@echo "make coverage   run the tests, write $(COVERAGE_REPORT), fail below $(MIN_COVERAGE)% line coverage"
 	@echo "make lint       check formatting and style"
 	@echo "make format     format the sources in place"
 	@echo "make smoke      run the built binary on cases that touch neither the Keychain nor the settings"
@@ -43,6 +48,21 @@ build:
 
 test:
 	swift test $(TEST_FLAGS)
+
+# SwiftPM puts the test bundle next to the directory it names with --show-codecov-path.
+coverage:
+	swift test $(TEST_FLAGS) --enable-code-coverage
+	@codecov=$$(dirname "$$(swift test --show-codecov-path)"); \
+	bundle=$$(ls -d "$$codecov"/../*.xctest | head -1); \
+	set -- "$$bundle/Contents/MacOS/$$(basename "$$bundle" .xctest)" \
+		-instr-profile "$$codecov/default.profdata" -ignore-filename-regex='(Tests|\.build)/'; \
+	xcrun llvm-cov export -format=lcov "$$@" > $(COVERAGE_REPORT) || exit 1; \
+	percent=$$(xcrun llvm-cov report "$$@" | awk '/^TOTAL/ { sub("%", "", $$10); print $$10 }'); \
+	if awk "BEGIN { exit !($$percent >= $(MIN_COVERAGE)) }" 2>/dev/null; then \
+		echo "ok    line coverage $$percent%, at least $(MIN_COVERAGE)%"; \
+	else \
+		echo "FAIL  line coverage $${percent:-unknown}%, below $(MIN_COVERAGE)%"; exit 1; \
+	fi
 
 lint:
 	swift format lint --strict --recursive $(FORMAT_PATHS)

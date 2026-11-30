@@ -9,6 +9,13 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 - Property tests with random inputs for everything that reads untrusted input: names and command lines, process
   names and arguments, reuse-window and hand-over records, the settings file.
+- `make coverage` runs the tests with line coverage and fails below 80%; CI runs it and sends the report to Codecov.
+- Gitleaks looks for secrets in the history on every push to `main` and every pull request.
+- README badges for CI, CodeQL, Gitleaks, coverage and the license.
+
+### Changed
+
+- The README badges spell their labels in their usual capitals.
 
 ## [0.2.0] - 2026-11-30
 

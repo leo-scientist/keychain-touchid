@@ -7,11 +7,11 @@ Working on the tool itself. For installing it see [installation.md](installation
 ```
 Sources/keychain_touchid/      the tool; one file per responsibility, see INDEX.md
 Tests/keychain_touchidTests/   one test file per source file, plus TestSupport.swift
-Makefile                       build, test, lint, sign, install, verify, uninstall
+Makefile                       build, test, coverage, lint, sign, install, verify, uninstall
 keytap.conf.sample             settings file with every setting commented out
 completions/_keytap            zsh completion
 docs/                          this documentation
-.github/                       CI, CodeQL and Scorecard workflows, Dependabot, issue and pull request templates
+.github/                       CI, CodeQL, Gitleaks and Scorecard workflows, Dependabot, issue and pull request templates
 .swift-format                  formatter configuration
 ```
 
@@ -23,13 +23,20 @@ target.
 ```sh
 make build    # release binary in .build/release/
 make test     # the whole suite
+make coverage # the suite with line coverage of Sources/; fails below 80%
 make lint     # formatting and style, strict
 make format   # fixes what lint reports, in place
 make smoke    # runs the built binary: help, version, usage errors
 ```
 
-CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` and `make smoke`
-on every push to `main` and every pull request.
+CI (`.github/workflows/ci.yml`) runs `make lint`, `make coverage` and
+`make smoke` on every push to `main` and every pull request, and sends the
+coverage report (`.build/coverage.lcov`) to Codecov for the README badge; a
+failed upload does not fail the build. Two more workflows run on the same
+events: CodeQL analyses the code and the workflows, and Gitleaks looks for
+secrets anywhere in the history. Its container image is pinned by digest,
+which Dependabot does not update, so a new version means changing the tag and
+the digest in `.github/workflows/gitleaks.yml` by hand.
 
 `make build`, and so `make install`, adds `SWIFTFLAGS` to the Swift compiler's
 flags and `LDFLAGS` to the linker's, from the command line or the environment.

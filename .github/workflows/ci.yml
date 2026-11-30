@@ -19,7 +19,13 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: make lint
-      - run: make test
+      - run: make coverage
+      # Only for the coverage badge: a failed upload does not fail the build.
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: .build/coverage.lcov
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
       - run: make smoke
       - name: Staged install (DESTDIR)
         run: |
