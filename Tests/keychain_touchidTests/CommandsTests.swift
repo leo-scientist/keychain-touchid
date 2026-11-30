@@ -228,6 +228,19 @@ private final class Harness {
         #expect(harness.notes.isEmpty)
     }
 
+    @Test func deleteSucceedsWhenOnlyTheRememberedAuthenticationStays() async throws {
+        let record = AuthCache.recordID(for: item)
+        harness.store.secrets[item] = bytes("token")
+        harness.records.secrets[record] = bytes("record")
+        harness.records.failingDeletes = [record]
+
+        try await harness.commands().run(.delete(item))
+
+        #expect(harness.store.secrets.isEmpty)
+        #expect(harness.notes.count == 1)
+        #expect(harness.notes.first?.hasPrefix("could not remove the remembered authentication") == true)
+    }
+
     @Test func deleteOfAMissingItemIsNotFound() async {
         await #expect(throws: StoreError.notFound) {
             try await harness.commands().run(.delete(item))

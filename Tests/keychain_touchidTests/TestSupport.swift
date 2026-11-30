@@ -38,13 +38,33 @@ final class TemporaryKeychain {
 
     /// An item as another program would create it: same service and account, no marker.
     func addForeignItem(_ item: ItemID) throws {
+        try addItem(item, extra: [:])
+    }
+
+    /// An item with the marker that no program is trusted to read, as one stored by another build looks to this
+    /// one: reading it would take the Mac password.
+    func addUntrustedItem(_ item: ItemID) throws {
+        var access: SecAccess?
+        let created = SecAccessCreate("untrusted" as CFString, [] as CFArray, &access)
+
+        guard created == errSecSuccess, let access else {
+            throw StoreError.unexpected(created)
+        }
+
+        try addItem(
+            item,
+            extra: [kSecAttrDescription as String: KeychainStore.secretMarker, kSecAttrAccess as String: access]
+        )
+    }
+
+    private func addItem(_ item: ItemID, extra: [String: Any]) throws {
         let attributes: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: item.service,
             kSecAttrAccount as String: item.account,
             kSecValueData as String: Data("foreign".utf8),
             kSecUseKeychain as String: reference,
-        ]
+        ].merging(extra) { _, new in new }
         let status = SecItemAdd(attributes as CFDictionary, nil)
 
         guard status == errSecSuccess else {
@@ -61,6 +81,8 @@ final class FakeStore: SecretStore {
     var unreadable: Set<ItemID> = []
     /// Items that cannot be created, whatever the reason.
     var failingAdds: Set<ItemID> = []
+    /// Items that cannot be deleted, whatever the reason.
+    var failingDeletes: Set<ItemID> = []
     /// Runs just before every attempt to create an item, as a process racing the tool would.
     var beforeAdding: (ItemID) -> Void = { _ in }
     var locked = false
@@ -109,6 +131,10 @@ final class FakeStore: SecretStore {
 
     func delete(_ item: ItemID) throws {
         calls.append("delete")
+
+        guard !failingDeletes.contains(item) else {
+            throw StoreError.unexpected(errSecIO)
+        }
 
         guard secrets.removeValue(forKey: item) != nil else {
             throw StoreError.notFound

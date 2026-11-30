@@ -71,6 +71,11 @@ enum SecretInput {
             throw InputError.unreadable(String(cString: strerror(errno)))
         }
 
+        return try enteredSecret(buffer)
+    }
+
+    /// The entry `readpassphrase` left in `buffer`, up to its first zero byte.
+    static func enteredSecret(_ buffer: [CChar]) throws -> [UInt8] {
         let secret = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
 
         guard !secret.isEmpty else {

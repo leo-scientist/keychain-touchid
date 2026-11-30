@@ -12,6 +12,9 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - `make coverage` runs the tests with line coverage and fails below 80%; CI runs it and sends the report to Codecov.
 - Gitleaks looks for secrets in the history on every push to `main` and every pull request.
 - README badges for CI, CodeQL, Gitleaks, coverage and the license.
+- A fuzz target for every parser of untrusted input, run with random and mutated inputs on every `make test`.
+- Tests for what an untrusted Keychain read returns, how an answer from the authentication dialog is taken, which
+  entry from the hidden prompt is accepted, and a new build that cannot be started.
 
 ### Changed
 

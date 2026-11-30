@@ -58,4 +58,40 @@ import Testing
             try SecretInput.normalized(input)
         }
     }
+
+    // MARK: hidden prompt
+
+    /// What `readpassphrase` leaves behind: the entry, a zero byte, then whatever the buffer held.
+    private func terminalBuffer(_ entry: [UInt8], size: Int = 4 * Int(MAX_CANON)) -> [CChar] {
+        let filled = entry.map { CChar(bitPattern: $0) } + [0]
+
+        return filled + [CChar](repeating: CChar(bitPattern: 0x61), count: size - filled.count)
+    }
+
+    @Test func enteredSecretEndsAtTheFirstZeroByte() throws {
+        #expect(try SecretInput.enteredSecret(terminalBuffer(bytes("token"))) == bytes("token"))
+    }
+
+    @Test func enteredSecretKeepsBytesAboveASCII() throws {
+        let entry = bytes("пароль 🙂")
+
+        #expect(try SecretInput.enteredSecret(terminalBuffer(entry)) == entry)
+    }
+
+    @Test func emptyEntryIsRefused() {
+        #expect(throws: InputError.empty) {
+            try SecretInput.enteredSecret(terminalBuffer([]))
+        }
+    }
+
+    /// A terminal line ends at MAX_CANON bytes, so an entry that reaches the limit may have been cut short.
+    @Test func entryThatMayHaveBeenCutShortIsRefused() throws {
+        let longest = [UInt8](repeating: 0x62, count: SecretInput.maxTerminalBytes - 1)
+
+        #expect(try SecretInput.enteredSecret(terminalBuffer(longest)) == longest)
+
+        #expect(throws: InputError.tooLongForTerminal) {
+            try SecretInput.enteredSecret(terminalBuffer(longest + [0x62]))
+        }
+    }
 }

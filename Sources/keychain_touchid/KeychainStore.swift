@@ -272,7 +272,7 @@ struct KeychainStore: SecretStore {
         }
     }
 
-    private static func error(for status: OSStatus) -> StoreError {
+    static func error(for status: OSStatus) -> StoreError {
         switch status {
         case errSecItemNotFound:
             .notFound
