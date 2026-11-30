@@ -206,3 +206,67 @@ import Testing
         #expect(PromptText.duration(seconds) == expected)
     }
 }
+
+/// Process names and arguments are chosen by whoever started the process.
+@Suite struct RequesterRandomInputTests {
+    @Test func sanitizedTextCannotDisguiseThePromptAndStaysShort() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let text = random.text(upTo: 200)
+            let maxLength = random.int(in: 1...130)
+            let sanitized = DisplayText.sanitized(text, maxLength: maxLength)
+
+            try #require(!canDisguise(sanitized), "seed \(random.seed)")
+            try #require(sanitized.unicodeScalars.count <= maxLength + 1, "seed \(random.seed)")
+        }
+    }
+
+    @Test func ordinaryTextIsShownAsItIs() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let text = random.safeText(scalars: 0...64)
+
+            try #require(DisplayText.sanitized(text, maxLength: 64) == text, "seed \(random.seed)")
+        }
+    }
+
+    @Test func requesterCannotDisguiseThePrompt() throws {
+        var random = RandomInput()
+
+        for _ in 0..<RandomInput.iterations {
+            let ancestry = (0..<random.int(in: 0...4)).map { _ in randomProcess(&random) }
+            let arguments = (0..<random.int(in: 0...4)).map { _ in randomArgument(&random) }
+            let requester = Requester.describe(arguments: arguments, ancestry: ancestry)
+
+            for shown in [requester.name, originName(requester.origin)] {
+                try #require(!canDisguise(shown), "seed \(random.seed)")
+                try #require(shown.unicodeScalars.count <= Requester.maxNameLength + 1, "seed \(random.seed)")
+            }
+        }
+    }
+
+    private func randomProcess(_ random: inout RandomInput) -> ProcessSnapshot {
+        let components = (0..<random.int(in: 0...5)).map { _ in
+            random.element(of: ["Contents", "MacOS", "zsh", "python3", random.text(upTo: 20) + ".app"])
+                + (random.bool() ? "" : random.text(upTo: 20))
+        }
+        let path = random.bool() ? nil : "/" + components.joined(separator: "/")
+
+        return ProcessSnapshot(executablePath: path, command: random.element(of: ["zsh", random.text(upTo: 20)]))
+    }
+
+    private func randomArgument(_ random: inout RandomInput) -> String {
+        random.element(of: ["-c", "/tmp/" + random.text(upTo: 100), random.text(upTo: 100)])
+    }
+
+    private func originName(_ origin: Requester.Origin?) -> String {
+        switch origin {
+        case let .application(name), let .process(name):
+            name
+        case nil:
+            ""
+        }
+    }
+}

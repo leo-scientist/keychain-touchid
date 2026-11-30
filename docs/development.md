@@ -109,6 +109,16 @@ finds nothing to hand over.
 - **Pure logic** — argument parsing, input normalisation, settings parsing and
   trust checks, display sanitizing, error-to-exit-code mapping — is tested
   directly.
+- **Untrusted input** is also checked with random inputs: names and command
+  lines, process names and arguments, the argument buffer the kernel returns,
+  reuse-window records, hand-over records and the settings file. Each property
+  test (the `…RandomInputTests` suites) runs 2,000 inputs, biased towards
+  control, formatting and bidi characters, and checks what must hold for any
+  input: nothing that can disguise the dialog gets through, a damaged record is
+  refused, a value out of range is never accepted. Every run draws a new seed,
+  and a failure reports it; `KEYTAP_TEST_SEED=<seed> make test` replays it.
+  This takes the place of a fuzzer: Apple's Swift toolchain has no libFuzzer on
+  macOS, and the code depends on macOS-only frameworks.
 
 What automated tests cannot cover is the authentication dialog, the hidden
 prompt and the installation. Those are in the checklist below.
