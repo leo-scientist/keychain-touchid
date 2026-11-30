@@ -14,7 +14,7 @@ Before opening a pull request:
 - Sign off every commit (`git commit -s`). The `Signed-off-by` line certifies the
   [Developer Certificate of Origin](https://developercertificate.org/): you wrote the change, or otherwise have the
   right to submit it under the project's license.
-- Run `make lint test smoke`; CI runs the same. `make format` fixes most lint findings.
+- Run `make lint coverage smoke`; CI runs the same. `make format` fixes most lint findings.
 - When behaviour changes, update the document that [docs/INDEX.md](docs/INDEX.md) lists for the file, and add a
   line under *Unreleased* in [CHANGELOG.md](CHANGELOG.md).
 - For what tests cannot cover — the dialog, the hidden prompt, installation — say which rows of the

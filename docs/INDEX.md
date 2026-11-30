@@ -50,5 +50,5 @@
 | `Settings.swift` | Loads and checks the settings file | [settings.md](settings.md) |
 | `Handover.swift` | Moves the secrets to the build that replaces this one | [installation.md](installation.md#updating) |
 | `RootOwned.swift` | Whether a file can be changed by root only | [settings.md](settings.md#who-may-write-it) |
-| `Makefile` | Build, test, lint, smoke, sign, install, stage, verify, uninstall | [installation.md](installation.md), [development.md](development.md#building-and-testing) |
+| `Makefile` | Build, test, coverage, lint, smoke, sign, install, stage, verify, uninstall | [installation.md](installation.md), [development.md](development.md#building-and-testing) |
 | `completions/_keytap` | zsh completion | [installation.md](installation.md#shell-completion) |

@@ -1,7 +1,12 @@
 # keychain-touchid
 
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/17192/badge)](https://www.bestpractices.dev/projects/17192)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/leo-scientist/keychain-touchid/badge)](https://scorecard.dev/viewer/?uri=github.com/leo-scientist/keychain-touchid)
+[![CI](https://img.shields.io/github/actions/workflow/status/leo-scientist/keychain-touchid/ci.yml?branch=main&label=CI)](https://github.com/leo-scientist/keychain-touchid/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/leo-scientist/keychain-touchid/codeql.yml?branch=main&label=CodeQL)](https://github.com/leo-scientist/keychain-touchid/actions/workflows/codeql.yml)
+[![Gitleaks](https://img.shields.io/github/actions/workflow/status/leo-scientist/keychain-touchid/gitleaks.yml?branch=main&label=Gitleaks)](https://github.com/leo-scientist/keychain-touchid/actions/workflows/gitleaks.yml)
+[![Coverage](https://img.shields.io/codecov/c/github/leo-scientist/keychain-touchid/main?label=Coverage)](https://app.codecov.io/gh/leo-scientist/keychain-touchid)
+[![OpenSSF Best Practices](https://img.shields.io/cii/level/17192?label=OpenSSF%20Best%20Practices)](https://www.bestpractices.dev/projects/17192)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/leo-scientist/keychain-touchid?label=OpenSSF%20Scorecard)](https://scorecard.dev/viewer/?uri=github.com/leo-scientist/keychain-touchid)
+[![License](https://img.shields.io/github/license/leo-scientist/keychain-touchid?label=License)](LICENSE)
 
 A small macOS CLI, `keytap`, that keeps secrets in the login Keychain and hands
 one out only after Touch ID — on **every** read by default.
