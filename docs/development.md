@@ -31,6 +31,15 @@ make smoke    # runs the built binary: help, version, usage errors
 CI (`.github/workflows/ci.yml`) runs `make lint`, `make test` and `make smoke`
 on every push to `main` and every pull request.
 
+`make build`, and so `make install`, adds `SWIFTFLAGS` to the Swift compiler's
+flags and `LDFLAGS` to the linker's, from the command line or the environment.
+`LDFLAGS` go to the clang driver that links, so they take their usual form:
+
+```sh
+make build SWIFTFLAGS=-sanitize=address
+make build LDFLAGS=-Wl,-dead_strip
+```
+
 `swift format` comes with the toolchain; `.swift-format` holds the few settings
 that differ from its defaults. The formatter has the last word on layout.
 
@@ -60,11 +69,12 @@ real secrets, and never let the Keychain "Always Allow" it.
 ## Reproducible builds
 
 Two builds of the same sources give the same binary, bit for bit, signature
-included, when three things are the same:
+included, when four things are the same:
 
 - the toolchain (`swift --version`) and the macOS SDK it uses;
 - the directory the sources are built in, since the compiler records paths in
   the binary;
+- `SWIFTFLAGS` and `LDFLAGS`, if any, including those set in the environment;
 - the build's file name, `keytap`, since an ad-hoc signature carries it.
 
 `make build` and `make sign` meet the last one by themselves. To check, build

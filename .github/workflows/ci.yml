@@ -29,3 +29,8 @@ jobs:
           test -f "$stage/usr/local/etc/keytap.conf.sample"
           test -f "$stage/usr/local/share/zsh/site-functions/_keytap"
           codesign --verify --strict "$stage/usr/local/bin/keytap"
+      - name: SWIFTFLAGS and LDFLAGS reach the build
+        run: |
+          make build SWIFTFLAGS=-sanitize=address LDFLAGS=-Wl,-rpath,/ci-ldflags
+          otool -L .build/release/keytap | grep -q libclang_rt.asan
+          otool -l .build/release/keytap | grep -q /ci-ldflags

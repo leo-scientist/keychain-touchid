@@ -11,6 +11,7 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - CodeQL analysis of the Swift code and the workflows.
 - OpenSSF Best Practices badge (passing level) in the README.
 - `make install DESTDIR=<dir>` stages the files under `<dir>` for a package, without `sudo` or a hand-over.
+- `make build` and `make install` add `SWIFTFLAGS` to the compiler's flags and `LDFLAGS` to the linker's.
 - `CODE_OF_CONDUCT.md`, `GOVERNANCE.md` and `ROADMAP.md`.
 - An assurance case in `docs/security.md`, and how to reproduce a build bit for bit in `docs/development.md`.
 
