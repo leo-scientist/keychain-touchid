@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-04
+
 ### Added
 
 - Property tests with random inputs for everything that reads untrusted input: names and command lines, process
@@ -66,6 +68,7 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 First release. What it does is described in the [README](README.md).
 
-[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...HEAD
+[0.2.1]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...0.2.1
 [0.2.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/leo-scientist/keychain-touchid/releases/tag/0.1.0
