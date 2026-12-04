@@ -18,6 +18,14 @@ as Homebrew would put it under a prefix that you can write to
 the binary that holds the Keychain's trust. That defeats what the tool is for
 ([security.md](security.md)).
 
+For the same reason `/usr/local/bin` and `/usr/local/etc` must be owned by root
+and not writable by anyone else. On a fresh macOS they are, or `make install`
+creates them that way. Homebrew on an Intel Mac takes both over and makes them
+writable by you, and there the tool does not work: `make verify` fails, every
+command stops because of the settings directory, and an update refuses to hand
+the secrets over. It would take giving both directories back to root, which
+Homebrew does not expect.
+
 ## Checking the sources
 
 Release tags after `0.1.0` are signed with the maintainer's GPG key, whose
@@ -237,6 +245,7 @@ Never answer **Always Allow** for any other program
 - `keytap` found through `PATH` is the installed binary.
 - No unfinished update is left behind.
 - The zsh completion is installed.
+- `/usr/local/etc` is owned by root and not writable by others.
 - The settings file, if present, is owned by root, not writable by group or
   others, and accepted by the tool.
 

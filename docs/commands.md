@@ -12,7 +12,8 @@ Code: `Main.swift`, `Arguments.swift`, `Commands.swift`, `SecretInput.swift`,
 2. The arguments are parsed into a command. A mistake ends the run with code 2,
    the message and the usage text on stderr.
 3. The settings file is loaded ([settings.md](settings.md)). A file that exists
-   but is not acceptable ends the run with code 1, whatever the command.
+   but is not acceptable, or a directory for it that others can write, ends the
+   run with code 1, whatever the command.
 4. The command runs.
 5. Any error becomes one line on stderr, prefixed with `keytap:`, and
    an [exit code](#exit-codes). If stderr cannot be written, the exit code is
@@ -193,7 +194,7 @@ by them. There is no authentication, as with `set`: storing a value needs none.
 | Code | Meaning | Errors |
 | --- | --- | --- |
 | 0 | Success | |
-| 1 | Failure | Keychain error, foreign item on `set`, locked keychain on `set`, unreadable input, settings file not acceptable, hand-over not possible |
+| 1 | Failure | Keychain error, foreign item on `set`, locked keychain on `set`, unreadable input, settings file or its directory not acceptable, hand-over not possible |
 | 2 | Usage | Wrong command, option or name; empty or oversized secret |
 | 3 | Authentication | Authentication denied, cancelled or unavailable; the Keychain refused access |
 | 4 | Not found | No such item, or it is not one of the tool's own |

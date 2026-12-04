@@ -43,6 +43,11 @@ process that merely runs as the user. The tool accepts the file only if it is:
 - not writable by its group or by others;
 - at most 64 KiB.
 
+Its directory, `/usr/local/etc`, must be a directory owned by root and not
+writable by group or others, whether or not the file exists. Whoever can write
+the directory can remove the file, and the defaults would replace a stricter
+setting without a word.
+
 The file is opened once without following a symbolic link, and the checks and
 the read all use that one open descriptor, so the file cannot be swapped between
 the check and the read.
@@ -56,10 +61,11 @@ To change a setting: `sudoedit /usr/local/etc/keytap.conf`.
 ## When something is wrong
 
 An unknown setting, a value out of range, a repeated setting, a line that is not
-`name = value`, or a file that fails the ownership checks ends **every** command
-(except help) with exit code 1 and a message that names the line. The tool never
+`name = value`, or a file or directory that fails the ownership checks ends
+**every** command (except help) with exit code 1 and a message that says what
+is wrong. The tool never
 falls back to other values silently: the user would believe a stricter policy is
 in force than the one actually used.
 
-`make verify` checks the file's owner and permissions and that the tool accepts
-it.
+`make verify` checks the owner and permissions of the file and of its
+directory, and that the tool accepts the file.

@@ -169,6 +169,7 @@ verify:
 	check "'$(BINARY)' on PATH is the installed binary" '[ "$$(command -v $(BINARY))" = "$(INSTALLED)" ]'; \
 	check "no unfinished update is left behind ($(SUCCESSOR))" '[ ! -e $(SUCCESSOR) ]'; \
 	check "zsh completion is installed ($(COMPLETION))" '[ -f $(COMPLETION) ]'; \
+	check "$(CONFIG_DIR) is owned by root and not writable by others" '[ "$$(stat -f "%Su" $(CONFIG_DIR))" = root ] && [ $$(( 0$$(stat -f "%Lp" $(CONFIG_DIR)) & 022 )) -eq 0 ]'; \
 	if [ -e $(CONFIG) ]; then \
 		check "settings file is owned by root" '[ "$$(stat -f "%Su" $(CONFIG))" = root ]'; \
 		check "settings file is not writable by group or others" '[ $$(( 0$$(stat -f "%Lp" $(CONFIG)) & 022 )) -eq 0 ]'; \

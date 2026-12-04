@@ -111,7 +111,7 @@ ways around the chain found so far. What lies outside the claim is listed under
 | Output that misleads the user (CWE-451) | Text shown in the dialog or terminal is sanitized ([authentication.md](authentication.md#text-safe-to-display)) |
 | Untrusted search path (CWE-426) | Fixed absolute paths for the login keychain, the settings file and the successor; no use of `PATH`, `$HOME` or the search list |
 | Time-of-check to time-of-use race (CWE-367) | A secret is written only by creating an item, never into an existing one ([keychain.md](keychain.md#writing-a-secret)) |
-| Insecure permissions on configuration (CWE-732) | The settings file and the successor are used only when root alone can change them |
+| Insecure permissions on configuration (CWE-732) | The settings file, the successor and the directory each is in are used only when root alone can change them |
 | Code injection into the process (CWE-94) | Hardened runtime: no injected libraries, no debugger |
 | Use of weak cryptography (CWE-327) | No cryptography of its own: the Keychain encrypts, SHA-256 from CryptoKit fingerprints a secret for the reuse window |
 

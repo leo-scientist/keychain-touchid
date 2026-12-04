@@ -228,3 +228,4 @@ Afterwards remove `kt-foreign` with `security delete-generic-password`.
 | B8 | `sudo chown "$USER"` on the settings file, then `get` | Exit 1 with an explanation; `make verify` fails |
 | B9 | `policy = biometry`, then `get` | The dialog offers no password |
 | B10 | An unknown setting in the file | Exit 1 |
+| B11 | `sudo chmod g+w /usr/local/etc`, then `get`; afterwards `sudo chmod g-w /usr/local/etc` | Exit 1 with an explanation, and `make verify` fails, until the permission is taken back |

@@ -29,6 +29,13 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - `make update` says how to finish when the secrets were handed over but the new build could not be moved into
   place.
 
+### Security
+
+- The directory of the settings file, `/usr/local/etc`, must be owned by root and not writable by group or others,
+  whether or not the file exists; otherwise every command stops, and `make verify` fails. Where a process running
+  as the user could write it, as on an Intel Mac with Homebrew, it could remove the file and so turn
+  `policy = biometry` back into the default.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

@@ -88,7 +88,7 @@ import Testing
     // MARK: load
 
     @Test func missingFileMeansDefaults() throws {
-        #expect(try Settings.load(from: temporaryPath()) == .defaults)
+        #expect(try Settings.load(from: temporaryPath(), requiredOwner: getuid()) == .defaults)
     }
 
     @Test func loadsAFileOwnedByTheRequiredUser() throws {
@@ -174,9 +174,70 @@ import Testing
         }
     }
 
+    // MARK: the directory
+
+    /// Whoever can write the directory can remove the file, so the defaults must not come back that way.
+    @Test(arguments: [0o775, 0o757])
+    func refusesADirectoryOthersCanWriteWhetherOrNotTheFileExists(permissions: Int) throws {
+        let directory = try makeDirectory(permissions: permissions)
+        let path = directory + "/keytap.conf"
+        let refusal = SettingsError(
+            message: "\(directory) must be a directory owned by user id \(getuid()) "
+                + "and not writable by group or others")
+
+        defer {
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+
+        #expect(throws: refusal) {
+            try Settings.load(from: path, requiredOwner: getuid())
+        }
+
+        try Data("cache_seconds = 120\n".utf8).write(to: URL(fileURLWithPath: path))
+
+        #expect(throws: refusal) {
+            try Settings.load(from: path, requiredOwner: getuid())
+        }
+    }
+
+    @Test func refusesADirectoryOwnedBySomeoneElseEvenWithoutAFile() {
+        #expect(throws: SettingsError.self) {
+            try Settings.load(from: temporaryPath(), requiredOwner: getuid() + 1)
+        }
+    }
+
+    @Test func refusesASymbolicLinkInPlaceOfTheDirectory() throws {
+        let directory = try makeDirectory(permissions: 0o755)
+        let link = temporaryPath()
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: directory)
+
+        defer {
+            try? FileManager.default.removeItem(atPath: link)
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+
+        #expect(try Settings.load(from: directory + "/keytap.conf", requiredOwner: getuid()) == .defaults)
+
+        #expect(throws: SettingsError.self) {
+            try Settings.load(from: link + "/keytap.conf", requiredOwner: getuid())
+        }
+    }
+
+    @Test func missingDirectoryMeansDefaults() throws {
+        #expect(try Settings.load(from: temporaryPath() + "/keytap.conf") == .defaults)
+    }
+
     private func temporaryPath() -> String {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("keychain-touchid-test-\(UUID().uuidString).conf").path
+    }
+
+    private func makeDirectory(permissions: Int) throws -> String {
+        let path = temporaryPath()
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
+
+        return path
     }
 
     private func writeSettings(_ text: String, permissions: Int) throws -> String {
