@@ -55,6 +55,14 @@ A service or account must:
 A service must also not start with `keychain-touchid-cache:`, the prefix under
 which remembered authentications are stored.
 
+A name from the command line is used in its composed form (Unicode
+normalization form C), and the rules above apply to that form. The Keychain
+compares names byte for byte, while what starts the tool decides how a letter
+such as `é`, `й` or `ї` arrives: a shell passes it as typed, usually as one
+character; a program may pass it as a letter followed by an accent. Composing
+makes both name the same secret. The hand-over does not go through this: it
+passes a stored name on exactly as it is.
+
 ## `get`
 
 1. Find out the item's state ([keychain.md](keychain.md#own-foreign-absent)).
