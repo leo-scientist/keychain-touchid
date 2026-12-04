@@ -169,6 +169,11 @@ the keychain search list:
 - The search list also holds the System keychain. Its items are not the tool's
   to take for its own, and removing one is not the tool's business.
 
+If the file does not exist, every command stops with a Keychain error. Opening
+a keychain succeeds whether or not its file is there, and a search in one that
+is not finds nothing, so without that check the tool would report that no
+secrets are stored: to `handover` that means there is nothing to move.
+
 The tests give a store a throwaway keychain file created for the test run, so
 they never touch the login keychain.
 
@@ -189,8 +194,8 @@ The data-protection keychain could bind an item to biometric authentication
 directly, but an ad-hoc signed binary cannot have the entitlements it requires.
 The file-based keychain needs none. The price is a handful of `SecKeychain…`
 calls — for opening the login keychain by its path, switching user interaction
-off, removing an item through its reference, and asking whether the keychain is
-locked — that Apple marks as deprecated without offering a replacement; the
+off, removing an item through its reference, and asking whether the keychain
+exists and is locked — that Apple marks as deprecated without offering a replacement; the
 build warns about them.
 
 ## Looking at the items

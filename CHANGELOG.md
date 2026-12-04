@@ -20,6 +20,11 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 - The README badges spell their labels in their usual capitals.
 
+### Fixed
+
+- A login keychain whose file does not exist is an error. Before, every command took it for an empty keychain, so
+  `handover` found nothing to move and let the update go on.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added

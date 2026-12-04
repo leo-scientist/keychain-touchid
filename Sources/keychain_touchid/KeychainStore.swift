@@ -84,11 +84,24 @@ struct KeychainStore: SecretStore {
             throw StoreError.unexpected(errSecNoSuchKeychain)
         }
 
-        var keychain: SecKeychain?
-        let status = SecKeychainOpen(String(cString: home) + loginKeychainPath, &keychain)
+        return try keychain(at: String(cString: home) + loginKeychainPath)
+    }
 
-        guard status == errSecSuccess, let keychain else {
-            throw error(for: status)
+    /// Opening succeeds whether or not the file exists, and a search in a keychain that does not exist finds
+    /// nothing. So the keychain is asked for its status: a missing one is an error, not an empty one.
+    static func keychain(at path: String) throws -> SecKeychain {
+        var keychain: SecKeychain?
+        let opened = SecKeychainOpen(path, &keychain)
+
+        guard opened == errSecSuccess, let keychain else {
+            throw error(for: opened)
+        }
+
+        var status = SecKeychainStatus()
+        let found = SecKeychainGetStatus(keychain, &status)
+
+        guard found == errSecSuccess else {
+            throw error(for: found)
         }
 
         return keychain
