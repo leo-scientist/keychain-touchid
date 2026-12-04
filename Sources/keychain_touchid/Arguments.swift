@@ -1,3 +1,5 @@
+import Foundation
+
 struct ItemID: Hashable {
     let service: String
     let account: String
@@ -114,7 +116,13 @@ enum Arguments {
             throw UsageError(message: "the current user's name could not be determined; give the [account]")
         }
 
-        return try item(service: names[0], account: account)
+        return try item(service: composed(names[0]), account: composed(account))
+    }
+
+    /// The Keychain compares names byte for byte, and whoever starts the tool decides whether `é` arrives as one
+    /// character or as a letter and an accent. See docs/commands.md#names.
+    private static func composed(_ name: String) -> String {
+        name.precomposedStringWithCanonicalMapping
     }
 
     /// The item for a pair of names, if they are ones the tool stores. See docs/commands.md#names.
@@ -127,7 +135,7 @@ enum Arguments {
             throw UsageError(message: "“list” takes at most one <service>")
         }
 
-        return try names.first.map(service)
+        return try names.first.map { try service(composed($0)) }
     }
 
     private static func service(_ value: String) throws -> String {

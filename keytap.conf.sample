@@ -1,8 +1,8 @@
 # Settings for keytap, read from /usr/local/etc/keytap.conf.
 #
-# The file must be owned by root and not writable by group or others; otherwise
-# keytap refuses to run. A missing file or a commented-out line means
-# the default shown.
+# The file and the directory it is in must be owned by root and not writable by
+# group or others; otherwise keytap refuses to run. A missing file or a
+# commented-out line means the default shown.
 
 # How long, in seconds, a successful authentication is reused for further reads
 # of the same secret by anything started from the same terminal session (tab).

@@ -5,6 +5,8 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-04
+
 ### Added
 
 - Property tests with random inputs for everything that reads untrusted input: names and command lines, process
@@ -19,6 +21,30 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 ### Changed
 
 - The README badges spell their labels in their usual capitals.
+- macOS 15.6 is the oldest supported, in the requirements and in the package: nothing older runs a toolchain with
+  Swift 6.2. Both said macOS 13, where the tool cannot be built.
+- The documentation says what an update means on a Mac with several accounts, and what the reuse window means for
+  a secret that can be guessed.
+
+### Fixed
+
+- A login keychain whose file does not exist is an error. Before, every command took it for an empty keychain, so
+  `handover` found nothing to move and let the update go on.
+- `make install` and `make update` refuse to run as root (`sudo make install`). The hand-over then looked in root's
+  keychain, found nothing, and the update replaced the only build that could read the user's secrets.
+- `make update` says how to finish when the secrets were handed over but the new build could not be moved into
+  place.
+- A name with a letter such as `é`, `й` or `ї` reaches the same secret however the caller passed it. A program that
+  started the tool with the letter decomposed got "not found" for a secret stored from a shell. Names from the
+  command line are now used composed (Unicode normalization form C).
+- zsh completion offers the accounts of a service whose name has to be quoted, such as one with a space.
+
+### Security
+
+- The directory of the settings file, `/usr/local/etc`, must be owned by root and not writable by group or others,
+  whether or not the file exists; otherwise every command stops, and `make verify` fails. Where a process running
+  as the user could write it, as on an Intel Mac with Homebrew, it could remove the file and so turn
+  `policy = biometry` back into the default.
 
 ## [0.2.0] - 2026-11-30
 
@@ -42,6 +68,7 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 First release. What it does is described in the [README](README.md).
 
-[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...HEAD
+[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...HEAD
+[0.2.1]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...0.2.1
 [0.2.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/leo-scientist/keychain-touchid/releases/tag/0.1.0

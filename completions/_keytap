@@ -35,7 +35,8 @@ _keytap() {
   elif (( ${#names} == 0 )) && [[ $command == (get|set|delete|list) ]]; then
     _keytap_names 1
   elif (( ${#names} == 1 )) && [[ $command == (get|set|delete) ]]; then
-    _keytap_names 2 "$names[1]"
+    # The word is as typed, with its quotes and backslashes; `list` needs the name itself.
+    _keytap_names 2 "${(Q)names[1]}"
   fi
 }
 

@@ -196,6 +196,22 @@ import Testing
         #expect(try cacheStore.state(of: item) == .foreign)
         #expect(try cacheStore.list(service: nil).isEmpty)
     }
+
+    @Test func opensAKeychainFileThatExists() throws {
+        try store.add(bytes("value"), as: item)
+
+        let reopened = try KeychainStore.keychain(at: keychain.path)
+
+        #expect(try KeychainStore(keychain: reopened, allowsUserInteraction: false).read(item) == bytes("value"))
+    }
+
+    /// A search in a keychain that does not exist finds nothing: without the error, `handover` run as another
+    /// user would report no secrets and let the update go on.
+    @Test func keychainFileThatDoesNotExistIsAnError() {
+        #expect(throws: StoreError.unexpected(errSecNoSuchKeychain)) {
+            try KeychainStore.keychain(at: TemporaryKeychain.unusedPath())
+        }
+    }
 }
 
 /// `replace` over a fake store, where an item can be put in the way between the removal and the creation.

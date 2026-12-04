@@ -5,6 +5,18 @@ private func parse(_ arguments: [String], defaultAccount: String? = "sam") throw
     try Arguments.parse(arguments, defaultAccount: defaultAccount)
 }
 
+/// Swift compares strings by meaning, so only the bytes show which form a name has.
+private func nameBytes(_ command: Command) -> [[UInt8]] {
+    switch command {
+    case let .get(item, _), let .set(item), let .delete(item):
+        [Array(item.service.utf8), Array(item.account.utf8)]
+    case let .list(service):
+        service.map { [Array($0.utf8)] } ?? []
+    case .handover, .receive:
+        []
+    }
+}
+
 @Suite struct ArgumentsTests {
     private let item = ItemID(service: "op-token", account: "sam")
 
@@ -81,7 +93,8 @@ private func parse(_ arguments: [String], defaultAccount: String? = "sam") throw
         "bidi\u{202E}override",
         "separator\u{2028}",
         String(repeating: "a", count: Arguments.maxNameLength + 1),
-        "a" + String(repeating: "\u{0301}", count: Arguments.maxNameLength),
+        // `x` has no composed form with the accent, so every mark stays a scalar of its own.
+        "x" + String(repeating: "\u{0301}", count: Arguments.maxNameLength),
     ])
     func rejectsNamesThatCouldDisguiseThePrompt(name: String) {
         #expect(throws: UsageError.self) {
@@ -103,6 +116,28 @@ private func parse(_ arguments: [String], defaultAccount: String? = "sam") throw
         #expect(
             try parse(["set", longest, "користувач 🙂"])
                 == .set(ItemID(service: longest, account: "користувач 🙂")))
+    }
+
+    /// The Keychain compares names byte for byte, and a program that starts the tool may pass them decomposed.
+    @Test(arguments: [
+        ("cafe\u{301}", "caf\u{E9}"),
+        ("\u{438}\u{306}\u{456}\u{308}", "\u{439}\u{457}"),
+        ("\u{1112}\u{1161}\u{11AB}", "\u{D55C}"),
+    ])
+    func namesAreComposedHoweverTheyArrive(decomposed: String, composed: String) throws {
+        let expected = Array(composed.utf8)
+
+        #expect(nameBytes(try parse(["get", decomposed, decomposed])) == [expected, expected])
+        #expect(nameBytes(try parse(["set", composed, composed])) == [expected, expected])
+        #expect(nameBytes(try parse(["delete", decomposed], defaultAccount: decomposed)) == [expected, expected])
+        #expect(nameBytes(try parse(["list", decomposed])) == [expected])
+    }
+
+    @Test func lengthLimitCountsTheComposedName() throws {
+        let composed = String(repeating: "\u{439}", count: Arguments.maxNameLength)
+        let decomposed = String(repeating: "\u{438}\u{306}", count: Arguments.maxNameLength)
+
+        #expect(nameBytes(try parse(["get", decomposed, "sam"])) == [Array(composed.utf8), bytes("sam")])
     }
 
     @Test func rejectsServiceInTheCacheNamespace() {

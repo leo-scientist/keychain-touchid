@@ -175,8 +175,8 @@ of the session-scope test, run `make test` from a terminal tab.
    ([installation.md](installation.md#checking-the-sources)), and push the tag:
 
    ```sh
-   git tag -s 0.2.0 -m 0.2.0
-   git push origin 0.2.0
+   git tag -s <version> -m <version>
+   git push origin <version>
    ```
 
 ## Acceptance checklist
@@ -210,6 +210,7 @@ do not cover any of this.
 | A20 | Change the code, `make update`, press Ctrl+C at the Touch ID dialog, then confirm | Ctrl+C does nothing; the secrets move, the new build is installed, then `make` stops; `make verify` passes; `get` asks for Touch ID only |
 | A21 | `make purge`, answer anything but `delete` | `Nothing was removed.`; `keytap list` is unchanged |
 | A22 | With only test items stored, one of them `printf v \| keytap set 'kt\tback' "$USER"`: `make purge`, answer `delete` | The list shows `kt\tback` as typed; every item is reported `removed`; `keytap list` prints nothing |
+| A23 | `sudo make update` | Refused before anything is built, with a hint to run it without `sudo`; the installed build is untouched |
 
 Afterwards remove `kt-foreign` with `security delete-generic-password`.
 
@@ -227,3 +228,4 @@ Afterwards remove `kt-foreign` with `security delete-generic-password`.
 | B8 | `sudo chown "$USER"` on the settings file, then `get` | Exit 1 with an explanation; `make verify` fails |
 | B9 | `policy = biometry`, then `get` | The dialog offers no password |
 | B10 | An unknown setting in the file | Exit 1 |
+| B11 | `sudo chmod g+w /usr/local/etc`, then `get`; afterwards `sudo chmod g-w /usr/local/etc` | Exit 1 with an explanation, and `make verify` fails, until the permission is taken back |

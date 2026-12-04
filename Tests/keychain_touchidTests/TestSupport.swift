@@ -5,14 +5,20 @@ import Security
 /// A keychain file of its own, so tests never touch the login keychain. It is not added to the search list.
 final class TemporaryKeychain {
     let reference: SecKeychain
+    let path: String
+
+    /// Where a keychain file of the tests' own would be; nothing is there until one is created.
+    static func unusedPath() -> String {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("keychain-touchid-test-\(UUID().uuidString).keychain-db").path
+    }
 
     init() throws {
         // Off for the whole test process and never turned back on. A store restores the value it found, so
         // while this stays off no test can show a Keychain dialog, however tests interleave.
         SecKeychainSetUserInteractionAllowed(false)
 
-        let path = FileManager.default.temporaryDirectory
-            .appendingPathComponent("keychain-touchid-test-\(UUID().uuidString).keychain-db").path
+        path = Self.unusedPath()
         let password = "test"
         var created: SecKeychain?
         let status = SecKeychainCreate(path, UInt32(password.utf8.count), password, false, nil, &created)

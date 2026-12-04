@@ -12,7 +12,8 @@ Code: `Main.swift`, `Arguments.swift`, `Commands.swift`, `SecretInput.swift`,
 2. The arguments are parsed into a command. A mistake ends the run with code 2,
    the message and the usage text on stderr.
 3. The settings file is loaded ([settings.md](settings.md)). A file that exists
-   but is not acceptable ends the run with code 1, whatever the command.
+   but is not acceptable, or a directory for it that others can write, ends the
+   run with code 1, whatever the command.
 4. The command runs.
 5. Any error becomes one line on stderr, prefixed with `keytap:`, and
    an [exit code](#exit-codes). If stderr cannot be written, the exit code is
@@ -53,6 +54,14 @@ A service or account must:
 
 A service must also not start with `keychain-touchid-cache:`, the prefix under
 which remembered authentications are stored.
+
+A name from the command line is used in its composed form (Unicode
+normalization form C), and the rules above apply to that form. The Keychain
+compares names byte for byte, while what starts the tool decides how a letter
+such as `é`, `й` or `ї` arrives: a shell passes it as typed, usually as one
+character; a program may pass it as a letter followed by an accent. Composing
+makes both name the same secret. The hand-over does not go through this: it
+passes a stored name on exactly as it is.
 
 ## `get`
 
@@ -193,7 +202,7 @@ by them. There is no authentication, as with `set`: storing a value needs none.
 | Code | Meaning | Errors |
 | --- | --- | --- |
 | 0 | Success | |
-| 1 | Failure | Keychain error, foreign item on `set`, locked keychain on `set`, unreadable input, settings file not acceptable, hand-over not possible |
+| 1 | Failure | Keychain error, foreign item on `set`, locked keychain on `set`, unreadable input, settings file or its directory not acceptable, hand-over not possible |
 | 2 | Usage | Wrong command, option or name; empty or oversized secret |
 | 3 | Authentication | Authentication denied, cancelled or unavailable; the Keychain refused access |
 | 4 | Not found | No such item, or it is not one of the tool's own |

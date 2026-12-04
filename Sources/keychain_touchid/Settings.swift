@@ -23,6 +23,8 @@ struct Settings: Equatable {
     let policy: AuthPolicy
 
     static func load(from path: String = defaultPath, requiredOwner: uid_t = 0) throws -> Settings {
+        try checkDirectory(of: path, requiredOwner: requiredOwner)
+
         // The checks and the read use one descriptor, so the file cannot be swapped in between.
         let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
 
@@ -44,6 +46,31 @@ struct Settings: Equatable {
         try checkTrust(owner: info.st_uid, mode: info.st_mode, requiredOwner: requiredOwner)
 
         return try parse(String(decoding: try contents(of: file, at: path), as: UTF8.self))
+    }
+
+    /// Whoever can write the directory can remove the file, and the defaults would replace a stricter setting
+    /// without a word. So the directory is checked whether or not the file exists.
+    private static func checkDirectory(of path: String, requiredOwner: uid_t) throws {
+        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
+        var info = stat()
+
+        guard lstat(directory, &info) == 0 else {
+            // Without the directory there is no file, and nothing in it to guard.
+            guard errno != ENOENT else {
+                return
+            }
+
+            throw SettingsError(message: "cannot inspect \(directory): \(String(cString: strerror(errno)))")
+        }
+
+        let problem = RootOwned.problem(
+            owner: info.st_uid, mode: info.st_mode, type: S_IFDIR, requiredOwner: requiredOwner)
+
+        guard problem == nil else {
+            throw SettingsError(
+                message: "\(directory) must be a directory owned by user id \(requiredOwner) "
+                    + "and not writable by group or others")
+        }
     }
 
     private static func contents(of file: FileHandle, at path: String) throws -> Data {

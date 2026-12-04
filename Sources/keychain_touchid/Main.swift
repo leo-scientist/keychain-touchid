@@ -4,7 +4,7 @@ import Foundation
 struct KeychainTouchID {
     static let programName = "keytap"
     /// Matches the latest release in CHANGELOG.md and its git tag.
-    static let version = "0.2.0"
+    static let version = "0.2.1"
 
     static func main() async {
         let code = await run(Array(CommandLine.arguments.dropFirst()))

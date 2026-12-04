@@ -94,6 +94,10 @@ passes.
 - **Failures are soft.** Anything wrong while reading a record means
   "authenticate". Failing to write or remove one is a warning on stderr; the
   exit code is unaffected.
+- **Left in the Keychain** after its window ends, until the next authentication
+  replaces it or `delete` removes it. If the reuse window is turned off again,
+  the records written before stay where they are, unused. A record holds the
+  hash of the secret, and reading it takes the same trust as reading the secret.
 
 ## Why it is built this way
 
@@ -117,3 +121,10 @@ back. Reading the hash requires the same trust as reading the secret.
 
 The record's session and time are not secret, but changing them means writing a
 new record, which again needs the hash.
+
+All of this is as strong as the secret is hard to guess. For one that can be
+guessed, such as a short PIN or a common word, a record written with the hash
+of a guess would turn the tool into a way to test it: a right guess prints the
+secret, a wrong one only brings up the authentication dialog. On the login
+keychain the tool cannot read a record another program wrote, and that alone
+is in the way. Where such secrets are stored, leave the reuse window off.

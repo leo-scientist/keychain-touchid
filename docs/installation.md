@@ -5,15 +5,27 @@ Installing, updating and removing the tool. Code: `Makefile`, and
 
 ## Requirements
 
-- macOS 13 or later.
+- macOS 15.6 or later. Xcode 26, the first with Swift 6.2, needs it, and the
+  tool is built and tested on nothing older.
 - A Swift 6.2 or later toolchain: Xcode or the Command Line Tools.
-- `sudo`, because the binary and the settings file are owned by root.
+- `sudo`, because the binary and the settings file are owned by root. `make`
+  calls it where it is needed: run `make install` and `make update` as
+  yourself. Run as root, as in `sudo make install`, they refuse: an update
+  moves the secrets of the user who runs it, and root has none.
 
 The tool is installed only by building it from source. A package manager such
 as Homebrew would put it under a prefix that you can write to
 (`/opt/homebrew` on Apple Silicon), so any process running as you could replace
 the binary that holds the Keychain's trust. That defeats what the tool is for
 ([security.md](security.md)).
+
+For the same reason `/usr/local/bin` and `/usr/local/etc` must be owned by root
+and not writable by anyone else. On a fresh macOS they are, or `make install`
+creates them that way. Homebrew on an Intel Mac takes both over and makes them
+writable by you, and there the tool does not work: `make verify` fails, every
+command stops because of the settings directory, and an update refuses to hand
+the secrets over. It would take giving both directories back to root, which
+Homebrew does not expect.
 
 ## Checking the sources
 
@@ -25,13 +37,14 @@ fingerprint is:
 ```
 
 To check a release before building it, import the key from GitHub, make sure
-its fingerprint is the one above, and verify the tag:
+its fingerprint is the one above, and verify the tag, with the release's
+version, such as `0.2.0`, in place of `<version>`:
 
 ```sh
 curl -fsSL https://github.com/leo-scientist.gpg | gpg --import
 gpg --fingerprint C1F2F51FD575AFD3
-git verify-tag 0.2.0
-git switch --detach 0.2.0
+git verify-tag <version>
+git switch --detach <version>
 ```
 
 `git verify-tag` must say `Good signature`. The tag is signed with one of the
@@ -118,6 +131,11 @@ make update
 confirmation to move the secrets. After that every secret works as before, with
 Touch ID only. No Keychain password prompts.
 
+An update moves the secrets of the account that runs it. On a Mac with several
+accounts, what the other accounts stored with the old build stays behind: those
+secrets still work, but ask for the Mac password until each is
+[stored again](#when-secrets-could-not-be-handed-over).
+
 ### Why an update needs a step of its own
 
 The Keychain identifies the program allowed to read a secret by its signature,
@@ -191,6 +209,17 @@ that knows.
 | The new build could not store a secret | The tool says the hand-over was undone: every secret is back with the installed build. Fix the cause and run `make update` again |
 | The message names secrets that "could not be taken back" | Each of those is either still stored for the new build, which is gone, or not stored at all any more. `get` tells which. If it prints the value after asking for the Mac password, store it again as shown [below](#when-secrets-could-not-be-handed-over); otherwise store it again with `set` from wherever you keep it |
 
+One case is different: the hand-over worked, but the last step, moving the new
+build into place with `sudo`, did not — after a mistyped password, say. The
+secrets then trust the new build, which is still `/usr/local/bin/keytap.new`,
+and every read asks for the Mac password. `make` says so and prints the command
+that finishes the update. Run it before running `make` again, which starts by
+removing that file:
+
+```sh
+sudo mv -f /usr/local/bin/keytap.new /usr/local/bin/keytap
+```
+
 ### When secrets could not be handed over
 
 The hand-over skips, and names, every secret the installed build is not trusted
@@ -223,6 +252,7 @@ Never answer **Always Allow** for any other program
 - `keytap` found through `PATH` is the installed binary.
 - No unfinished update is left behind.
 - The zsh completion is installed.
+- `/usr/local/etc` is owned by root and not writable by others.
 - The settings file, if present, is owned by root, not writable by group or
   others, and accepted by the tool.
 
