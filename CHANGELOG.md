@@ -31,6 +31,7 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - A name with a letter such as `é`, `й` or `ї` reaches the same secret however the caller passed it. A program that
   started the tool with the letter decomposed got "not found" for a secret stored from a shell. Names from the
   command line are now used composed (Unicode normalization form C).
+- zsh completion offers the accounts of a service whose name has to be quoted, such as one with a space.
 
 ### Security
 
