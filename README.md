@@ -35,7 +35,7 @@ takes a touch:
 
 ## Quick start
 
-You need macOS 13 or later, a Swift 6.2 or later toolchain (Xcode or the
+You need macOS 15.6 or later, a Swift 6.2 or later toolchain (Xcode or the
 Command Line Tools) and `sudo`.
 
 ```sh

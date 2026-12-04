@@ -5,7 +5,8 @@ Installing, updating and removing the tool. Code: `Makefile`, and
 
 ## Requirements
 
-- macOS 13 or later.
+- macOS 15.6 or later. Xcode 26, the first with Swift 6.2, needs it, and the
+  tool is built and tested on nothing older.
 - A Swift 6.2 or later toolchain: Xcode or the Command Line Tools.
 - `sudo`, because the binary and the settings file are owned by root. `make`
   calls it where it is needed: run `make install` and `make update` as
@@ -36,13 +37,14 @@ fingerprint is:
 ```
 
 To check a release before building it, import the key from GitHub, make sure
-its fingerprint is the one above, and verify the tag:
+its fingerprint is the one above, and verify the tag, with the release's
+version, such as `0.2.0`, in place of `<version>`:
 
 ```sh
 curl -fsSL https://github.com/leo-scientist.gpg | gpg --import
 gpg --fingerprint C1F2F51FD575AFD3
-git verify-tag 0.2.0
-git switch --detach 0.2.0
+git verify-tag <version>
+git switch --detach <version>
 ```
 
 `git verify-tag` must say `Good signature`. The tag is signed with one of the
@@ -128,6 +130,11 @@ make update
 **What you are asked for:** your password for `sudo`, once, and one Touch ID
 confirmation to move the secrets. After that every secret works as before, with
 Touch ID only. No Keychain password prompts.
+
+An update moves the secrets of the account that runs it. On a Mac with several
+accounts, what the other accounts stored with the old build stays behind: those
+secrets still work, but ask for the Mac password until each is
+[stored again](#when-secrets-could-not-be-handed-over).
 
 ### Why an update needs a step of its own
 

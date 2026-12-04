@@ -19,6 +19,10 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 ### Changed
 
 - The README badges spell their labels in their usual capitals.
+- The requirements name macOS 15.6, the oldest that runs a toolchain with Swift 6.2. They said macOS 13, where the
+  tool cannot be built.
+- The documentation says what an update means on a Mac with several accounts, and what the reuse window means for
+  a secret that can be guessed.
 
 ### Fixed
 

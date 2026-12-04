@@ -175,8 +175,8 @@ of the session-scope test, run `make test` from a terminal tab.
    ([installation.md](installation.md#checking-the-sources)), and push the tag:
 
    ```sh
-   git tag -s 0.2.0 -m 0.2.0
-   git push origin 0.2.0
+   git tag -s <version> -m <version>
+   git push origin <version>
    ```
 
 ## Acceptance checklist
