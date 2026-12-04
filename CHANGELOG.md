@@ -24,6 +24,10 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 - A login keychain whose file does not exist is an error. Before, every command took it for an empty keychain, so
   `handover` found nothing to move and let the update go on.
+- `make install` and `make update` refuse to run as root (`sudo make install`). The hand-over then looked in root's
+  keychain, found nothing, and the update replaced the only build that could read the user's secrets.
+- `make update` says how to finish when the secrets were handed over but the new build could not be moved into
+  place.
 
 ## [0.2.0] - 2026-11-30
 

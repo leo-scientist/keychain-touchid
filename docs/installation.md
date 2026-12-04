@@ -7,7 +7,10 @@ Installing, updating and removing the tool. Code: `Makefile`, and
 
 - macOS 13 or later.
 - A Swift 6.2 or later toolchain: Xcode or the Command Line Tools.
-- `sudo`, because the binary and the settings file are owned by root.
+- `sudo`, because the binary and the settings file are owned by root. `make`
+  calls it where it is needed: run `make install` and `make update` as
+  yourself. Run as root, as in `sudo make install`, they refuse: an update
+  moves the secrets of the user who runs it, and root has none.
 
 The tool is installed only by building it from source. A package manager such
 as Homebrew would put it under a prefix that you can write to
@@ -190,6 +193,17 @@ that knows.
 | The keychain is locked | Unlock it (it unlocks when you log in) and run `make update` again |
 | The new build could not store a secret | The tool says the hand-over was undone: every secret is back with the installed build. Fix the cause and run `make update` again |
 | The message names secrets that "could not be taken back" | Each of those is either still stored for the new build, which is gone, or not stored at all any more. `get` tells which. If it prints the value after asking for the Mac password, store it again as shown [below](#when-secrets-could-not-be-handed-over); otherwise store it again with `set` from wherever you keep it |
+
+One case is different: the hand-over worked, but the last step, moving the new
+build into place with `sudo`, did not — after a mistyped password, say. The
+secrets then trust the new build, which is still `/usr/local/bin/keytap.new`,
+and every read asks for the Mac password. `make` says so and prints the command
+that finishes the update. Run it before running `make` again, which starts by
+removing that file:
+
+```sh
+sudo mv -f /usr/local/bin/keytap.new /usr/local/bin/keytap
+```
 
 ### When secrets could not be handed over
 

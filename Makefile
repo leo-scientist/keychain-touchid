@@ -25,7 +25,7 @@ MIN_COVERAGE := 80
 COVERAGE_REPORT := .build/coverage.lcov
 
 .DEFAULT_GOAL := help
-.PHONY: help build test coverage lint format smoke sign install update verify uninstall purge clean
+.PHONY: help build test coverage lint format smoke sign not-root install update verify uninstall purge clean
 
 help:
 	@echo "make build      build the release binary"
@@ -92,12 +92,20 @@ smoke: build
 sign: build
 	codesign --sign - --force --options runtime $(BUILT)
 
+# The hand-over moves the secrets of whoever runs it, and under sudo that is root, who has none: the installed build
+# would find nothing to move, and the update would replace it and leave the user's secrets behind.
+not-root:
+	@if [ "$$(id -u)" -eq 0 ]; then \
+		echo "Run this as yourself, not as root or with sudo: make asks for sudo where it needs it."; \
+		exit 1; \
+	fi
+
 # The Keychain trusts a build by its signature, so a changed build could not read the secrets the installed one
 # stored. The installed build therefore moves them to the new one before it is replaced.
 # From the hand-over until the new build is in place, INT, TERM and HUP are ignored, so it cannot stop halfway.
 # See docs/installation.md#updating.
 # With DESTDIR set, the files are only staged under it for a package; see docs/installation.md#staging-for-a-package.
-install: sign
+install: $(if $(DESTDIR),,not-root) sign
 ifdef DESTDIR
 	install -d $(DESTDIR)$(INSTALL_DIR) $(DESTDIR)$(CONFIG_DIR) $(DESTDIR)$(COMPLETION_DIR)
 	install -m 755 $(BUILT) $(DESTDIR)$(INSTALLED)
@@ -130,7 +138,12 @@ else
 			exit 1; \
 		fi; \
 		echo "sudo mv -f $(SUCCESSOR) $(INSTALLED)"; \
-		sudo mv -f $(SUCCESSOR) $(INSTALLED); \
+		if ! sudo mv -f $(SUCCESSOR) $(INSTALLED); then \
+			echo "The hand-over is done, but the new build could not be moved into place: it is still $(SUCCESSOR)."; \
+			echo "Until it is in place, reading a secret asks for the Mac password. Before running make again, finish with:"; \
+			echo "  sudo mv -f $(SUCCESSOR) $(INSTALLED)"; \
+			exit 1; \
+		fi; \
 	fi
 	@if [ ! -e $(CONFIG) ]; then \
 		echo "sudo install -o root -g wheel -m 644 $(CONFIG_SAMPLE) $(CONFIG)"; \

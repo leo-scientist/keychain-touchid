@@ -210,6 +210,7 @@ do not cover any of this.
 | A20 | Change the code, `make update`, press Ctrl+C at the Touch ID dialog, then confirm | Ctrl+C does nothing; the secrets move, the new build is installed, then `make` stops; `make verify` passes; `get` asks for Touch ID only |
 | A21 | `make purge`, answer anything but `delete` | `Nothing was removed.`; `keytap list` is unchanged |
 | A22 | With only test items stored, one of them `printf v \| keytap set 'kt\tback' "$USER"`: `make purge`, answer `delete` | The list shows `kt\tback` as typed; every item is reported `removed`; `keytap list` prints nothing |
+| A23 | `sudo make update` | Refused before anything is built, with a hint to run it without `sudo`; the installed build is untouched |
 
 Afterwards remove `kt-foreign` with `security delete-generic-password`.
 
