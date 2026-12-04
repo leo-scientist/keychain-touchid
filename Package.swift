@@ -4,7 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "keychain-touchid",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS("15.6")],
     products: [
         .executable(name: "keytap", targets: ["keychain_touchid"])
     ],
