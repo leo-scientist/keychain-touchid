@@ -5,6 +5,12 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+### Added
+
+- Recipes for reading a secret from Proton Pass with a token stored by keytap, and for one command that every
+  project calls in place of a password manager.
+- A diagram at the top of the README of what keytap guards against and how a read goes.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

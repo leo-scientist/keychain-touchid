@@ -11,6 +11,8 @@
 A small macOS CLI, `keytap`, that keeps secrets in the login Keychain and hands
 one out only after Touch ID — on **every** read by default.
 
+![Without keytap, any process reads a token from an environment variable or dotfile silently. With keytap, keytap get shows a Touch ID prompt naming the secret and who asked: approved prints the value, refused exits with 3, and any other program needs your Mac password.](docs/images/how-it-works.svg)
+
 ```sh
 $ keytap get github-token
 # Touch ID prompt, then the value on stdout
@@ -84,7 +86,8 @@ export RESTIC_PASSWORD_COMMAND='/usr/local/bin/keytap get restic my-repo'
 ```
 
 More: [recipes](docs/recipes.md) — a secret for one program only, the
-1Password CLI, Ansible, moving a secret you already have in the Keychain.
+1Password CLI, Proton Pass, Ansible, one command for every project, moving a
+secret you already have in the Keychain.
 
 ## How it works
 

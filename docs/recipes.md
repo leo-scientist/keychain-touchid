@@ -46,6 +46,47 @@ token="$(/usr/local/bin/keytap get op-service-account)" || exit 1
 OP_SERVICE_ACCOUNT_TOKEN="$token" exec op read "op://<vault>/<item>/<field>"
 ```
 
+The same script for Proton Pass, with a personal access token stored by
+`keytap`. A token login in `pass-cli` opens a session that outlives the
+command, so the script gives the read a session of its own and ends it on exit:
+
+```sh
+#!/bin/sh
+set -eu
+token="$(/usr/local/bin/keytap get proton-pass-token)" || exit 1
+
+PROTON_PASS_SESSION_DIR="$(mktemp -d)"
+export PROTON_PASS_SESSION_DIR PROTON_PASS_KEY_PROVIDER=fs
+trap 'pass-cli logout --force >/dev/null 2>&1; rm -rf "$PROTON_PASS_SESSION_DIR"' EXIT
+
+PROTON_PASS_PERSONAL_ACCESS_TOKEN="$token" pass-cli login >/dev/null
+pass-cli item view "pass://<vault>/<item>/<field>"
+```
+
+- `PROTON_PASS_KEY_PROVIDER=fs` keeps the session key in that directory rather
+  than the Keychain, so it goes away with the session.
+
+## One command for every project
+
+When several projects read secrets from a password manager, give them a small
+command of your own, say `secret <vault>/<item>/<field>`, and let them call
+only that. The command holds the token lookup and the manager's CLI, as in the
+scripts [above](#a-script-another-tool-runs). A project's script shrinks to one
+line:
+
+```sh
+#!/bin/sh
+exec secret <vault>/<item>/<field>
+```
+
+Moving to another password manager then changes that one command, not the
+projects.
+
+- Make it a script on `PATH`, not a shell function: a tool such as Ansible runs
+  the project's script as a separate process, which does not see the functions
+  in `~/.zshrc`.
+- Inside it, call `keytap` by its full path, as everywhere else.
+
 ## Several reads in a row
 
 A script that needs the secret many times can read it once into a variable. If
