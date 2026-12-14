@@ -104,7 +104,8 @@ finds nothing to hand over.
   reaches the Keychain, a missing item never prompts, a reuse does not extend
   the window, an item planted during a hand-over never receives the secret, and
   a failed hand-over takes every secret back.
-- **Keychain code** (`KeychainStoreTests`, `AuthCacheTests`) runs against a
+- **Keychain code** (`KeychainStoreTests`, `AuthCacheTests` and the Unicode
+  cases in `CommandsTests`) runs against a
   throwaway keychain file created for each test and deleted afterwards. It is
   never added to the user's keychain search list, so a test cannot touch the
   login keychain. Keychain user interaction is switched off for the whole test

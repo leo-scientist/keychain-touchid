@@ -2,6 +2,12 @@ import Foundation
 import Security
 @testable import keychain_touchid
 
+extension RootOwned {
+    static func temporary(owner: uid_t = getuid()) -> RootOwned {
+        RootOwned(root: FileManager.default.temporaryDirectory.deletingLastPathComponent().path, owner: owner)
+    }
+}
+
 /// A keychain file of its own, so tests never touch the login keychain. It is not added to the search list.
 final class TemporaryKeychain {
     let reference: SecKeychain
@@ -83,6 +89,7 @@ final class FakeStore: SecretStore {
     var secrets: [ItemID: [UInt8]] = [:]
     var foreignItems: Set<ItemID> = []
     var readError: StoreError?
+    var afterReading: () -> Void = {}
     /// Items the Keychain would not let this build read.
     var unreadable: Set<ItemID> = []
     /// Items that cannot be created, whatever the reason.
@@ -117,6 +124,8 @@ final class FakeStore: SecretStore {
             throw StoreError.notFound
         }
 
+        afterReading()
+
         return secret
     }
 
@@ -145,12 +154,7 @@ final class FakeStore: SecretStore {
         guard secrets.removeValue(forKey: item) != nil else {
             throw StoreError.notFound
         }
-    }
 
-    func removeAny(_ item: ItemID) {
-        calls.append("removeAny")
-        secrets[item] = nil
-        foreignItems.remove(item)
         unreadable.remove(item)
     }
 
@@ -169,6 +173,7 @@ final class FakeStore: SecretStore {
 
 final class FakeAuthenticator: Authenticator {
     var error: AuthenticationError?
+    var onConfirmation: () -> Void = {}
     private(set) var reasons: [String] = []
 
     func authenticate(reason: String) async throws {
@@ -177,6 +182,8 @@ final class FakeAuthenticator: Authenticator {
         if let error {
             throw error
         }
+
+        onConfirmation()
     }
 }
 

@@ -38,10 +38,10 @@
 | --- | --- | --- |
 | `Main.swift` | Entry point: wires the parts together, turns an error into a message and an exit code | [commands.md](commands.md#a-run-from-start-to-end) |
 | `Arguments.swift` | Parses the command line, validates names | [commands.md](commands.md#arguments) |
-| `Commands.swift` | The flow of `get`, `set`, `delete`, `list`, `receive` | [commands.md](commands.md) |
+| `Commands.swift` | The flow of `get`, `set`, `delete`, `list`, `purge`, `receive` | [commands.md](commands.md) |
 | `SecretInput.swift` | Reads a secret from a pipe or a hidden prompt | [commands.md](commands.md#entering-a-secret) |
 | `ExitCode.swift` | Exit codes and the message for every error | [commands.md](commands.md#exit-codes) |
-| `KeychainStore.swift` | Keychain items: add, read, delete, list, remove any, replace, lock state, own or foreign | [keychain.md](keychain.md) |
+| `KeychainStore.swift` | Keychain items, name resolution, replacement, ownership and lock state | [keychain.md](keychain.md) |
 | `Authenticator.swift` | The authentication prompt and the policy behind it | [authentication.md](authentication.md) |
 | `Requester.swift` | What asked and where it was started, text safe to display, the prompt wording | [authentication.md](authentication.md#the-requesting-process) |
 | `ProcessAncestry.swift` | Reads a process, its arguments and its ancestors from the kernel | [authentication.md](authentication.md#how-the-processes-are-read) |

@@ -57,7 +57,14 @@ token="$(/usr/local/bin/keytap get proton-pass-token)" || exit 1
 
 PROTON_PASS_SESSION_DIR="$(mktemp -d)"
 export PROTON_PASS_SESSION_DIR PROTON_PASS_KEY_PROVIDER=fs
-trap 'pass-cli logout --force >/dev/null 2>&1; rm -rf "$PROTON_PASS_SESSION_DIR"' EXIT
+
+cleanup() {
+  status=$?
+  pass-cli logout --force >/dev/null 2>&1 || echo "Proton Pass logout failed" >&2
+  rm -rf "$PROTON_PASS_SESSION_DIR" || echo "Could not remove the session directory" >&2
+  exit "$status"
+}
+trap cleanup EXIT
 
 PROTON_PASS_PERSONAL_ACCESS_TOKEN="$token" pass-cli login >/dev/null
 pass-cli item view "pass://<vault>/<item>/<field>"

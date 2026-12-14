@@ -12,7 +12,7 @@ private func nameBytes(_ command: Command) -> [[UInt8]] {
         [Array(item.service.utf8), Array(item.account.utf8)]
     case let .list(service):
         service.map { [Array($0.utf8)] } ?? []
-    case .handover, .receive:
+    case .handover, .receive, .purge:
         []
     }
 }
@@ -28,6 +28,7 @@ private func nameBytes(_ command: Command) -> [[UInt8]] {
         #expect(try parse(["list", "op-token"]) == .list(service: "op-token"))
         #expect(try parse(["handover"]) == .handover)
         #expect(try parse(["receive"]) == .receive)
+        #expect(try parse(["purge"]) == .purge)
     }
 
     @Test(arguments: [
@@ -76,6 +77,7 @@ private func nameBytes(_ command: Command) -> [[UInt8]] {
         ["handover", "now"],
         ["handover", "--force"],
         ["receive", "op-token", "sam"],
+        ["purge", "--force"],
         ["get", "--cache", "op-token", "sam"],
         ["set", "--no-cache", "op-token", "sam"],
         ["get", "-x", "op-token", "sam"],

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import Testing
 @testable import keychain_touchid
 
@@ -139,6 +140,47 @@ private final class FakeSuccessor: Successor {
         #expect(!keychain.calls.contains("read"))
     }
 
+    @Test func lockingDuringConfirmationStopsTheUpdate() async {
+        authenticator.onConfirmation = { [keychain] in
+            keychain.locked = true
+            keychain.readError = .accessDenied
+        }
+
+        await #expect(throws: HandoverError.self) {
+            try await handover.run()
+        }
+
+        #expect(!keychain.calls.contains("delete"))
+        #expect(keychain.secrets == original)
+    }
+
+    @Test func lockingAfterReadStopsBeforeDeletion() async {
+        keychain.afterReading = { [weak keychain] in
+            keychain?.locked = true
+        }
+
+        await #expect(throws: HandoverError.self) {
+            try await handover.run()
+        }
+
+        #expect(!keychain.calls.contains("delete"))
+        #expect(keychain.secrets == original)
+    }
+
+    @Test func aLockDuringTransferIsNotReportedAsAnUntrustedItem() async {
+        successor.beforeStoring = { [keychain] _ in
+            keychain.locked = true
+            keychain.readError = .accessDenied
+        }
+
+        await #expect(throws: HandoverError.self) {
+            try await handover.run()
+        }
+
+        #expect(keychain.secrets == original)
+        #expect(!notes.lines.contains { $0.hasPrefix("handed over") })
+    }
+
     // MARK: secrets that stay
 
     @Test func secretThisBuildMayNotReadIsLeftAlone() async throws {
@@ -184,7 +226,7 @@ private final class FakeSuccessor: Successor {
         #expect(keychain.secrets == original)
     }
 
-    @Test func plantedUnmarkedItemIsRemovedToo() async throws {
+    @Test func foreignConflictPreservesBothItemsAndReportsTheRecoveryName() async throws {
         var planted = false
         successor.beforeStoring = { [keychain, first] item in
             guard item == first, !planted else {
@@ -195,17 +237,22 @@ private final class FakeSuccessor: Successor {
             keychain.foreignItems.insert(first)
         }
 
-        try await handover.run()
+        await #expect(throws: StoreError.duplicateItem) {
+            try await handover.run()
+        }
 
-        #expect(keychain.foreignItems.isEmpty)
-        #expect(keychain.secrets == original)
-        #expect(keychain.unreadable == [first, second])
+        let recovered = try #require(keychain.secrets.keys.first { $0.service.hasPrefix("keytap-recovered-") })
+
+        #expect(keychain.foreignItems == [first])
+        #expect(keychain.secrets[recovered] == original[first])
+        #expect(keychain.secrets[second] == original[second])
+        #expect(notes.lines.first?.contains(recovered.service) == true)
     }
 
     @Test func itemPlantedOnEveryAttemptStopsTheUpdateWithoutLosingAnything() async {
         successor.beforeStoring = { [keychain, second] item in
             if item == second {
-                keychain.foreignItems.insert(second)
+                keychain.secrets[second] = bytes("conflict")
             }
         }
 
@@ -220,6 +267,19 @@ private final class FakeSuccessor: Successor {
     }
 
     // MARK: all or nothing
+
+    @Test func failedDeletionRollsBackOnlyTheItemsAlreadyRemoved() async {
+        keychain.failingDeletes = [second]
+        keychain.failingAdds = [second]
+
+        await #expect(throws: StoreError.unexpected(errSecIO)) {
+            try await handover.run()
+        }
+
+        #expect(keychain.secrets == original)
+        #expect(keychain.unreadable.isEmpty)
+        #expect(keychain.calls.filter { $0 == "add" }.count == 1)
+    }
 
     @Test func failureOnALaterSecretTakesBackTheEarlierOnes() async {
         successor.failuresLeft = [second: .max]
@@ -364,7 +424,7 @@ private final class FakeSuccessor: Successor {
         try Data(script.utf8).write(to: URL(fileURLWithPath: path))
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: path)
 
-        return InstalledSuccessor(path: path, requiredOwner: getuid())
+        return InstalledSuccessor(path: path, trust: .temporary())
     }
 
     private func recorded(_ name: String) throws -> [UInt8] {
@@ -453,7 +513,7 @@ private final class FakeSuccessor: Successor {
         let path = try successor().path
 
         #expect(throws: HandoverError.self) {
-            try InstalledSuccessor(path: path, requiredOwner: getuid() + 1).verify()
+            try InstalledSuccessor(path: path, trust: .temporary(owner: getuid() + 1)).verify()
         }
     }
 
@@ -479,12 +539,12 @@ private final class FakeSuccessor: Successor {
         let link = directory.appendingPathComponent("link").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
 
-        #expect(throws: HandoverError(message: "the new build \(link) is not a regular file")) {
-            try InstalledSuccessor(path: link, requiredOwner: getuid()).verify()
+        #expect(throws: HandoverError.self) {
+            try InstalledSuccessor(path: link, trust: .temporary()).verify()
         }
 
         #expect(throws: HandoverError.self) {
-            try InstalledSuccessor(path: directory.appendingPathComponent("absent").path, requiredOwner: getuid())
+            try InstalledSuccessor(path: directory.appendingPathComponent("absent").path, trust: .temporary())
                 .verify()
         }
     }

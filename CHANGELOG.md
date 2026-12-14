@@ -11,6 +11,25 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
   project calls in place of a password manager.
 - A diagram at the top of the README of what keytap guards against and how a read goes.
 
+### Fixed
+
+- `set`, cache writes and hand-over retries leave unmarked Keychain items alone.
+  Rollback starts only after successful deletion. If the original name is taken,
+  the old build attempts recovery under a new service and reports its name.
+- A Keychain lock during confirmation or transfer stops the update.
+- Commands find older Unicode spellings and report ambiguous names. `make purge`
+  uses the original names it listed, even when the displayed text differs.
+- The settings loader rejects a FIFO without waiting for a writer.
+- Gitleaks propagates a failed scan through `tee`. The Proton Pass recipe also
+  cleans up its temporary directory when logout fails.
+
+### Security
+
+- Remembered approvals carry their original duration and policy. Time spent
+  reading the Keychain or writing the secret counts against that duration.
+- Settings, successor and installation checks cover ancestor directories and
+  macOS ACLs that grant modification rights.
+
 ## [0.2.1] - 2026-12-04
 
 ### Added

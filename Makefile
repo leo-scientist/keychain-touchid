@@ -160,6 +160,12 @@ update: install
 
 verify:
 	@failed=0; \
+	verify_paths() { \
+		{ cat Sources/keychain_touchid/RootOwned.swift Sources/keychain_touchid/Settings.swift; \
+		  echo 'guard (try? RootOwned.system.openFile(at: CommandLine.arguments[1])) != nil,'; \
+		  echo '      (try? Settings.load(from: CommandLine.arguments[2])) != nil else { exit(1) }'; \
+		} | swift - "$(INSTALLED)" "$(CONFIG)"; \
+	}; \
 	check() { if eval "$$2" >/dev/null 2>&1; then echo "ok    $$1"; else echo "FAIL  $$1"; failed=1; fi; }; \
 	check "$(INSTALLED) exists" '[ -f $(INSTALLED) ]'; \
 	check "binary is owned by root:wheel with mode 755" '[ "$$(stat -f "%Su:%Sg %Lp" $(INSTALLED))" = "root:wheel 755" ]'; \
@@ -170,10 +176,10 @@ verify:
 	check "no unfinished update is left behind ($(SUCCESSOR))" '[ ! -e $(SUCCESSOR) ]'; \
 	check "zsh completion is installed ($(COMPLETION))" '[ -f $(COMPLETION) ]'; \
 	check "$(CONFIG_DIR) is owned by root and not writable by others" '[ "$$(stat -f "%Su" $(CONFIG_DIR))" = root ] && [ $$(( 0$$(stat -f "%Lp" $(CONFIG_DIR)) & 022 )) -eq 0 ]'; \
+	check "binary and settings paths are trusted (including parent directories and ACLs) and settings are valid" 'verify_paths'; \
 	if [ -e $(CONFIG) ]; then \
 		check "settings file is owned by root" '[ "$$(stat -f "%Su" $(CONFIG))" = root ]'; \
 		check "settings file is not writable by group or others" '[ $$(( 0$$(stat -f "%Lp" $(CONFIG)) & 022 )) -eq 0 ]'; \
-		check "settings file is valid" '$(INSTALLED) list'; \
 	else \
 		echo "ok    no settings file, defaults apply"; \
 	fi; \
@@ -192,25 +198,7 @@ uninstall:
 purge:
 	@tool=$(INSTALLED); [ -x "$$tool" ] || tool=$(BUILT); \
 	if [ ! -x "$$tool" ]; then echo "No build of $(BINARY) to do it with; run 'make build' first."; exit 1; fi; \
-	secrets=$$("$$tool" list) || exit 1; \
-	if [ -z "$$secrets" ]; then echo "$(BINARY) has no secrets stored."; exit 0; fi; \
-	echo "Secrets stored by $(BINARY) (service, account):"; \
-	printf '%s\n' "$$secrets"; \
-	printf 'Type "delete" to remove them all from the Keychain: '; \
-	read -r answer; \
-	if [ "$$answer" != delete ]; then echo "Nothing was removed."; exit 1; fi; \
-	tab=$$(printf '\t'); \
-	printf '%s\n' "$$secrets" | { \
-		failed=0; \
-		while IFS="$$tab" read -r service account; do \
-			if "$$tool" delete -- "$$service" "$$account" </dev/null; then \
-				printf 'removed  %s (%s)\n' "$$service" "$$account"; \
-			else \
-				failed=1; \
-			fi; \
-		done; \
-		exit $$failed; \
-	} || { echo "Not everything could be removed; what is left can be deleted in Keychain Access."; exit 1; }
+	"$$tool" purge
 
 clean:
 	rm -rf .build

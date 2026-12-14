@@ -12,6 +12,8 @@ private final class Harness {
     let authenticator = FakeAuthenticator()
     var typedSecret = bytes("typed")
     var clock = Date(timeIntervalSince1970: 1_000_000)
+    var writeDelay: TimeInterval = 0
+    var confirmPurge: () -> Bool = { false }
     private(set) var written: [[UInt8]] = []
     private(set) var notes: [String] = []
     private(set) var secretRequests = 0
@@ -21,9 +23,12 @@ private final class Harness {
     /// Runs while the secret is being entered, which is after the item's state was looked at.
     var whileEnteringSecret: () -> Void = {}
 
-    func commands(window: Int = 0, session: SessionScope? = Harness.session, isTerminal: Bool = false) -> Commands {
+    func commands(
+        window: Int = 0, session: SessionScope? = Harness.session, isTerminal: Bool = false,
+        keychain: (any SecretStore)? = nil
+    ) -> Commands {
         Commands(
-            store: store,
+            store: keychain ?? store,
             authenticator: authenticator,
             requester: Requester(name: "zsh", origin: .application("Terminal")),
             readSecret: { [self] _ in
@@ -36,11 +41,16 @@ private final class Harness {
 
                 return typedSecret
             },
-            cache: AuthCache(records: records, window: window, session: session, now: { [self] in clock }),
+            cache: AuthCache(
+                records: records, window: window, policy: .any, session: session, now: { [self] in clock }),
             handover: { [self] in handovers += 1 },
             readRecord: { [self] in record },
+            confirmPurge: confirmPurge,
             output: Output(
-                write: { [self] in written.append($0) },
+                write: { [self] in
+                    clock += writeDelay
+                    written.append($0)
+                },
                 note: { [self] in notes.append($0) },
                 isTerminal: isTerminal
             )
@@ -120,7 +130,7 @@ private final class Harness {
 
         #expect(harness.store.secrets[item] == bytes("typed"))
         // The old value is never read: nothing but `get` and the hand-over reads one, and only after authentication.
-        #expect(harness.store.calls == ["removeAny", "add"])
+        #expect(harness.store.calls == ["delete", "add"])
         #expect(harness.notes == ["updated “op-token” (sam)"])
         #expect(harness.authenticator.reasons.isEmpty)
     }
@@ -216,6 +226,22 @@ private final class Harness {
         #expect(harness.store.calls.isEmpty)
     }
 
+    @Test func setLeavesAForeignReplacementAloneWhileEnteringTheValue() async {
+        harness.store.secrets[item] = bytes("old")
+        harness.whileEnteringSecret = { [harness, item] in
+            harness.store.secrets[item] = nil
+            harness.store.foreignItems.insert(item)
+        }
+
+        await #expect(throws: StoreError.changed) {
+            try await harness.commands().run(.set(item))
+        }
+
+        #expect(harness.store.foreignItems == [item])
+        #expect(!harness.store.calls.contains("add"))
+        #expect(harness.notes.isEmpty)
+    }
+
     @Test func deleteRemovesTheItemAndItsRememberedAuthentication() async throws {
         harness.store.secrets[item] = bytes("token")
         harness.records.secrets[AuthCache.recordID(for: item)] = bytes("record")
@@ -273,7 +299,95 @@ private final class Harness {
         #expect(harness.authenticator.reasons.isEmpty)
     }
 
+    @Test func purgeRequiresConfirmationAndUsesOnlyTheListedNames() async throws {
+        let later = ItemID(service: "later", account: "sam")
+        harness.store.secrets[item] = bytes("token")
+        harness.records.secrets[AuthCache.recordID(for: item)] = bytes("cache")
+
+        await #expect(throws: PurgeError.cancelled) {
+            try await harness.commands().run(.purge)
+        }
+
+        #expect(harness.store.secrets[item] != nil)
+        harness.confirmPurge = { [store = harness.store] in
+            store.secrets[later] = bytes("new")
+
+            return true
+        }
+        try await harness.commands().run(.purge)
+
+        #expect(harness.store.secrets == [later: bytes("new")])
+        #expect(harness.records.secrets.isEmpty)
+        #expect(!harness.store.calls.contains("read"))
+    }
+
+    @Test func purgeSkipsInvalidNamesEvenWhenTheirDisplayMatchesAValidItem() async {
+        let invalid = ItemID(service: "a\nb", account: "sam")
+        let valid = ItemID(service: "a?b", account: "sam")
+        harness.store.secrets = [invalid: [1], valid: [2]]
+        harness.confirmPurge = { true }
+
+        await #expect(throws: PurgeError.incomplete) {
+            try await harness.commands().run(.purge)
+        }
+
+        #expect(harness.store.secrets == [invalid: [1]])
+        #expect(harness.store.calls.filter { $0 == "delete" }.count == 1)
+        #expect(!harness.notes.contains { $0.contains("\n") })
+    }
+
+    @Test func purgeUsesExactOriginalBytesForBothUnicodeSpellings() async throws {
+        let keychain = try TemporaryKeychain()
+        let store = keychain.store()
+        try store.add([1], as: ItemID(service: "café", account: "sam"))
+        try store.add([2], as: ItemID(service: "cafe\u{301}", account: "sam"))
+        harness.confirmPurge = { true }
+
+        try await harness.commands(keychain: store).run(.purge)
+
+        #expect(try store.list(service: nil).isEmpty)
+    }
+
     // MARK: receive
+
+    @Test func legacyNamesSurviveReceiveAndAllCommandLineOperations() async throws {
+        let keychain = try TemporaryKeychain()
+        let store = keychain.store()
+        let commands = harness.commands(keychain: store)
+        let legacy = ItemID(service: "cafe\u{301}", account: "и\u{306}")
+        harness.record = HandoverRecord.encode(bytes("old"), for: legacy)
+
+        try await commands.run(.receive)
+        try await commands.run(Arguments.parse(["list", "café"], defaultAccount: nil))
+        try await commands.run(Arguments.parse(["get", "café", "й"], defaultAccount: nil))
+        try await commands.run(Arguments.parse(["set", "café", "й"], defaultAccount: nil))
+
+        #expect(harness.written == [bytes("\(legacy.service)\t\(legacy.account)\n"), bytes("old")])
+        #expect(try store.read(legacy) == bytes("typed"))
+        #expect(try store.list(service: nil).count == 1)
+
+        try await commands.run(Arguments.parse(["delete", "café", "й"], defaultAccount: nil))
+
+        #expect(try store.list(service: nil).isEmpty)
+    }
+
+    @Test func conflictingUnicodeSpellingsRequireManualResolution() async throws {
+        let keychain = try TemporaryKeychain()
+        let store = keychain.store()
+        let commands = harness.commands(keychain: store)
+        try store.add(bytes("one"), as: ItemID(service: "cafe\u{301}", account: "sam"))
+        try store.add(bytes("two"), as: ItemID(service: "café", account: "sam"))
+
+        for verb in ["get", "set", "delete"] {
+            await #expect(throws: StoreError.ambiguousName) {
+                try await commands.run(Arguments.parse([verb, "café", "sam"], defaultAccount: nil))
+            }
+        }
+
+        #expect(harness.authenticator.reasons.isEmpty)
+        #expect(harness.secretRequests == 0)
+        #expect(try store.list(service: nil).count == 2)
+    }
 
     @Test func receiveCreatesTheItemWithoutAuthentication() async throws {
         harness.record = HandoverRecord.encode([0x00, 0xFF, 0x0A], for: item)
@@ -379,6 +493,30 @@ private final class Harness {
 
         #expect(harness.authenticator.reasons.count == 2)
         #expect(harness.records.calls.filter { $0 == "add" }.count == 2)
+    }
+
+    @Test func aSlowOutputDoesNotPostponeTheWindow() async throws {
+        harness.store.secrets[item] = bytes("token")
+        harness.writeDelay = 120
+        let commands = harness.commands(window: 60)
+
+        try await commands.run(.get(item, useCache: true))
+        try await commands.run(.get(item, useCache: true))
+
+        #expect(harness.authenticator.reasons.count == 2)
+        #expect(harness.records.secrets.isEmpty)
+    }
+
+    @Test func cacheNameConflictOnlyWarnsAndPreservesTheOtherItem() async throws {
+        let id = AuthCache.recordID(for: item)
+        harness.store.secrets[item] = bytes("token")
+        harness.records.foreignItems = [id]
+
+        try await harness.commands(window: 60).run(.get(item, useCache: true))
+
+        #expect(harness.written == [bytes("token")])
+        #expect(harness.records.foreignItems == [id])
+        #expect(harness.notes == ["could not remember the authentication because the cache name is already in use"])
     }
 
     @Test func changedSecretInvalidatesTheRememberedAuthentication() async throws {

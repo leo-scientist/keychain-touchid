@@ -68,6 +68,7 @@ struct KeychainTouchID {
             cache: AuthCache(
                 records: KeychainStore(marker: AuthCache.marker, keychain: keychain, allowsUserInteraction: false),
                 window: settings.cacheSeconds,
+                policy: settings.policy,
                 session: .current(),
                 now: Date.init
             ),
@@ -75,6 +76,7 @@ struct KeychainTouchID {
             readRecord: {
                 try SecretInput.readAll(from: .standardInput, limit: HandoverRecord.maxEncodedSize + 1)
             },
+            confirmPurge: { readLine() == "delete" },
             output: output
         )
     }

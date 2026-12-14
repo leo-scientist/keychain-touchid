@@ -26,6 +26,7 @@ keytap set    <service> [account]
 keytap get    [--no-cache] <service> [account]
 keytap delete <service> [account]
 keytap list   [service]
+keytap purge
 keytap --version
 keytap handover
 keytap receive
@@ -36,7 +37,7 @@ keytap receive
 - A lone `--` ends the options: everything after it is a name, even if it starts
   with a dash.
 - `set`, `get` and `delete` take a service and an optional account; `list`
-  takes none or one; `handover` and `receive` take nothing.
+  takes none or one. `purge`, `handover` and `receive` take nothing.
 - An omitted account is the name of the user running the tool, read from the
   user database, not from `$USER`, which the caller can set to anything. It
   follows the same [rules](#names) as a given one. If the name cannot be read,
@@ -62,6 +63,11 @@ such as `é`, `й` or `ї` arrives: a shell passes it as typed, usually as one
 character; a program may pass it as a letter followed by an accent. Composing
 makes both name the same secret. The hand-over does not go through this: it
 passes a stored name on exactly as it is.
+
+For secrets stored before `0.2.1`, `get`, `set` and `delete` look up the original
+spelling of a canonically equivalent name. If several marked items match, the
+command stops before reading or changing anything. Resolve the duplicate names
+in Keychain Access. `list` includes all matching spellings.
 
 ## `get`
 
@@ -90,8 +96,9 @@ passes a stored name on exactly as it is.
    ([keychain.md](keychain.md#writing-a-secret)):
    1. If the keychain is locked, stop with code 1. A locked keychain lets an
       item be removed but not created, so going on would lose the old value.
-   2. Remove whatever has the name and create the item with the new value,
-      repeating this if an item is put in the way.
+   2. Remove the marked item. Stop if it disappeared or an unmarked item
+      replaced it while the user was entering the secret. Create the new item,
+      retrying only with marker-scoped removal.
    3. If that fails and the old item is gone, say so on stderr. The old value
       is never read, because that would be a read without authentication, so
       it cannot be put back.
@@ -119,6 +126,14 @@ Names are printed through the same sanitizing as text shown in the dialog
 from the Keychain, where any process may have added one with the tool's marker
 and a hostile name; one item must stay one line with one tab.
 
+## `purge`
+
+`make purge` runs this command. It lists the marked items on stderr and asks
+for the exact word `delete`. Any other input or EOF cancels the operation.
+It validates and deletes the original service and account pairs from that
+list, keeping their exact bytes. Invalid names and failed deletions are
+reported individually. Cancellation or an incomplete purge returns code 1.
+
 ## `handover`
 
 Run by `make update`, not meant to be typed. It moves every secret to the build
@@ -129,28 +144,27 @@ what makes it safe.
 1. List the tool's own secrets. With none, stop.
 2. Check the successor, `/usr/local/bin/keytap.new`: it must be a
    regular file owned by root and not writable by group or others, in a
-   directory with the same properties. Otherwise stop with code 1.
+   directory with the same properties. All ancestors and ACLs are checked as
+   for the [settings file](settings.md#who-may-write-it). Otherwise stop with code 1.
 3. Check that the keychain is unlocked. A locked keychain refuses a read just
    as it refuses an untrusted program, so without this check every secret
    would be skipped and the update would go on without them. Stop with code 1.
 4. Ask for one authentication, which names the number of secrets and who asked.
-   A refusal ends with code 3. Up to here nothing has been read.
+   A refusal ends with code 3. After confirmation check the lock again.
 5. For each secret:
    1. Skip it, and report it at the end, if its name is not one the tool
       stores, or if this build is not trusted to read it. The read is made
-      without letting the Keychain ask the user.
-   2. Remove the item. The successor can only create it once it is gone,
-      because service and account identify an item.
+      without letting the Keychain ask the user. On access denial, check
+      for a locked keychain before classifying the item as untrusted.
+   2. Check the lock again before removing the item. The successor can only
+      create it once it is gone, because service and account identify an item.
    3. Run the successor's [`receive`](#receive), feeding it the names and the
       secret through a pipe.
-   4. If that fails, remove whatever now has the item's name and ask the
-      successor again, up to three times. Nothing but the successor's own item
-      belongs there: anything else was put there after the removal.
-6. If a secret could not be read for any other reason, or still could not be
-   handed over, take **all** of them back — remove what the successor created
-   and create the items again under this build — and stop with code 1, saying
-   on stderr that the hand-over was undone. Secrets that could not be taken
-   back are named in the error instead; each has to be stored again with `set`.
+   4. If that fails, remove only a marked item and retry, up to three attempts.
+6. On failure, take back only items this build successfully removed. If an
+   unmarked item now occupies a name, try a unique `keytap-recovered-…` service
+   with the original account and report the new name. The error lists any
+   secrets that could not be restored.
 7. Report how many secrets were handed over.
 
 The successor is started with an empty environment and the single argument

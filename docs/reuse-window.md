@@ -54,7 +54,7 @@ A remembered authentication is a Keychain item of its own
 | Marker | `keychain-touchid cache` |
 | Service | `keychain-touchid-cache:` followed by the secret's service |
 | Account | The secret's account |
-| Password | A small JSON document: creation time, session scope, SHA-256 of the secret |
+| Password | A JSON document with the approval time, duration, policy, session scope and SHA-256 of the secret |
 
 There is one record per secret; a new authentication replaces it. Because the
 prefix is reserved, a secret's own service may not start with it.
@@ -67,7 +67,8 @@ All of the following must hold; otherwise the tool authenticates as usual.
    not given.
 2. The record can be read without the Keychain asking the user. A record left by
    another build of the tool cannot, and counts as no record.
-3. The record decodes.
+3. The record decodes and both its duration and its policy match the current
+   settings. Older records without these fields require a new confirmation.
 4. Its session scope equals the caller's.
 5. Its creation time lies between `now − cache_seconds` and `now`. A time in the
    future is rejected. The time is compared, never used in arithmetic, since it
@@ -82,9 +83,10 @@ passes.
 
 ## Lifecycle
 
-- **Written** after a successful authentication, as delete followed by add. An
-  update would keep the trust list of the build that created the record, and a
-  later build could not read it.
+- **Written** after successful output using the time of confirmation. Time
+  spent reading or printing the secret counts towards the window. An approval
+  that already expired is discarded. Only the marked cache item is removed
+  before creation. A conflicting unmarked item stays in place.
 - **Not refreshed by a reuse.** The window counts from the authentication, not
   from the last read, so it cannot be kept open by reading repeatedly.
 - **Invalidated** by time, by any change of the secret, and by `delete`, which

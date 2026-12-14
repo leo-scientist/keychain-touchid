@@ -3,8 +3,6 @@ import Testing
 @testable import keychain_touchid
 
 @Suite struct SettingsTests {
-    private static let regularFile: mode_t = S_IFREG
-
     // MARK: parse
 
     @Test(arguments: ["", "\n\n", "# only a comment\n", "   \n#cache_seconds = 60\n"])
@@ -63,32 +61,10 @@ import Testing
         }
     }
 
-    // MARK: trust
-
-    @Test func trustsARootOwnedFileOthersCannotWrite() throws {
-        try Settings.checkTrust(owner: 0, mode: Self.regularFile | 0o644)
-        try Settings.checkTrust(owner: 0, mode: Self.regularFile | 0o600)
-        try Settings.checkTrust(owner: 0, mode: Self.regularFile | 0o444)
-    }
-
-    @Test(arguments: [
-        (uid_t(501), SettingsTests.regularFile | 0o644),
-        (uid_t(0), SettingsTests.regularFile | 0o664),
-        (uid_t(0), SettingsTests.regularFile | 0o646),
-        (uid_t(0), SettingsTests.regularFile | 0o666),
-        (uid_t(0), mode_t(S_IFDIR) | 0o755),
-        (uid_t(0), mode_t(S_IFIFO) | 0o644),
-    ])
-    func distrustsEverythingElse(owner: uid_t, mode: mode_t) {
-        #expect(throws: SettingsError.self) {
-            try Settings.checkTrust(owner: owner, mode: mode)
-        }
-    }
-
     // MARK: load
 
     @Test func missingFileMeansDefaults() throws {
-        #expect(try Settings.load(from: temporaryPath(), requiredOwner: getuid()) == .defaults)
+        #expect(try Settings.load(from: temporaryPath(), trust: .temporary()) == .defaults)
     }
 
     @Test func loadsAFileOwnedByTheRequiredUser() throws {
@@ -98,7 +74,7 @@ import Testing
             try? FileManager.default.removeItem(atPath: path)
         }
 
-        #expect(try Settings.load(from: path, requiredOwner: getuid()).cacheSeconds == 120)
+        #expect(try Settings.load(from: path, trust: .temporary()).cacheSeconds == 120)
     }
 
     @Test func emptyFileMeansDefaults() throws {
@@ -108,7 +84,7 @@ import Testing
             try? FileManager.default.removeItem(atPath: path)
         }
 
-        #expect(try Settings.load(from: path, requiredOwner: getuid()) == .defaults)
+        #expect(try Settings.load(from: path, trust: .temporary()) == .defaults)
     }
 
     @Test func refusesAnOversizedFile() throws {
@@ -119,7 +95,7 @@ import Testing
         }
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: path, requiredOwner: getuid())
+            try Settings.load(from: path, trust: .temporary())
         }
     }
 
@@ -131,7 +107,7 @@ import Testing
         }
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: path, requiredOwner: getuid() + 1)
+            try Settings.load(from: path, trust: .temporary(owner: getuid() + 1))
         }
     }
 
@@ -143,7 +119,7 @@ import Testing
         }
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: path, requiredOwner: getuid())
+            try Settings.load(from: path, trust: .temporary())
         }
     }
 
@@ -158,7 +134,34 @@ import Testing
         }
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: link, requiredOwner: getuid())
+            try Settings.load(from: link, trust: .temporary())
+        }
+    }
+
+    @Test func rejectsAFIFOWithoutWaitingForAWriter() throws {
+        let path = temporaryPath()
+        try #require(mkfifo(path, 0o600) == 0)
+
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            #expect(throws: SettingsError.self) {
+                try Settings.load(from: path, trust: .temporary())
+            }
+
+            finished.signal()
+        }
+
+        if finished.wait(timeout: .now() + 2) == .timedOut {
+            // Let a blocking open finish even if the nonblocking flag regresses.
+            let writer = open(path, O_WRONLY | O_NONBLOCK)
+
+            if writer >= 0 {
+                close(writer)
+            }
+
+            Issue.record("opening the settings FIFO blocked")
         }
     }
 
@@ -170,7 +173,7 @@ import Testing
         }
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: path, requiredOwner: getuid())
+            try Settings.load(from: path, trust: .temporary())
         }
     }
 
@@ -182,7 +185,7 @@ import Testing
         let directory = try makeDirectory(permissions: permissions)
         let path = directory + "/keytap.conf"
         let refusal = SettingsError(
-            message: "\(directory) must be a directory owned by user id \(getuid()) "
+            message: "\(directory) must be owned by user id \(getuid()) "
                 + "and not writable by group or others")
 
         defer {
@@ -190,19 +193,19 @@ import Testing
         }
 
         #expect(throws: refusal) {
-            try Settings.load(from: path, requiredOwner: getuid())
+            try Settings.load(from: path, trust: .temporary())
         }
 
         try Data("cache_seconds = 120\n".utf8).write(to: URL(fileURLWithPath: path))
 
         #expect(throws: refusal) {
-            try Settings.load(from: path, requiredOwner: getuid())
+            try Settings.load(from: path, trust: .temporary())
         }
     }
 
     @Test func refusesADirectoryOwnedBySomeoneElseEvenWithoutAFile() {
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: temporaryPath(), requiredOwner: getuid() + 1)
+            try Settings.load(from: temporaryPath(), trust: .temporary(owner: getuid() + 1))
         }
     }
 
@@ -216,15 +219,15 @@ import Testing
             try? FileManager.default.removeItem(atPath: directory)
         }
 
-        #expect(try Settings.load(from: directory + "/keytap.conf", requiredOwner: getuid()) == .defaults)
+        #expect(try Settings.load(from: directory + "/keytap.conf", trust: .temporary()) == .defaults)
 
         #expect(throws: SettingsError.self) {
-            try Settings.load(from: link + "/keytap.conf", requiredOwner: getuid())
+            try Settings.load(from: link + "/keytap.conf", trust: .temporary())
         }
     }
 
     @Test func missingDirectoryMeansDefaults() throws {
-        #expect(try Settings.load(from: temporaryPath() + "/keytap.conf") == .defaults)
+        #expect(try Settings.load(from: temporaryPath() + "/keytap.conf", trust: .temporary()) == .defaults)
     }
 
     private func temporaryPath() -> String {

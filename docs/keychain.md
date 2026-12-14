@@ -103,12 +103,11 @@ lists it leaves the item's creator reading the new value. Neither is acceptable,
 and the marker does not prove who created an item: any process can put it on an
 item of its own.
 
-So where an item is to be replaced — `set` on an existing secret, taking a secret
-back during a failed update — the tool removes whatever has the name and creates
-the item again. Between the removal and the creation another process can put an
-item of its own there; then the creation fails, that item is removed, and the
-creation is repeated, up to three times. The secret never lands in an item the
-tool did not create.
+When replacing a secret, `set` deletes only a marked item and stops if that
+item is missing. Creation can still encounter a conflicting name. Each retry
+checks the marker in the deletion query and leaves unmarked items alone.
+The same restriction applies to cache writes and update rollback. A secret
+never lands in an item the tool did not create.
 
 A locked keychain lets an item be removed but not created. Replacing an item
 there would lose the old value and store nothing, so it is refused before
@@ -122,8 +121,7 @@ anything is removed.
 | read | `SecItemCopyMatching` returning data | The operation the two checks guard |
 | delete | `SecKeychainItemDelete` on the item's reference | Works for an item an earlier build stored; see [above](#what-another-program-can-do) |
 | list | `SecItemCopyMatching` returning attributes | Sorted by service, then account |
-| remove any | The same, without the marker | Only where the tool replaces an item it was entitled to: whatever has the name then is removed |
-| replace | remove any, then add | The only way an existing secret gets a new value; refused while the keychain is locked; see [Writing a secret](#writing-a-secret) |
+| replace | delete marked item, then add | Refused while the keychain is locked or the original marked item is missing. See [Writing a secret](#writing-a-secret) |
 
 Keychain status codes become `StoreError`:
 

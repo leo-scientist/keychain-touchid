@@ -4,6 +4,8 @@ import Foundation
 struct CacheRecord: Codable, Equatable {
     /// Seconds since 1970.
     let createdAt: Int
+    let window: Int
+    let policy: AuthPolicy
     let session: SessionScope
     let secretHash: Data
 }
@@ -18,6 +20,7 @@ struct AuthCache {
     let records: any SecretStore
     /// Seconds; 0 turns the cache off.
     let window: Int
+    let policy: AuthPolicy
     let session: SessionScope?
     let now: () -> Date
 
@@ -40,14 +43,20 @@ struct AuthCache {
             return nil
         }
 
-        // The timestamp is whatever was written to the item, so it is compared, never subtracted from.
-        let current = Int(now().timeIntervalSince1970)
-
-        guard record.session == session, (current - window...current).contains(record.createdAt) else {
+        guard record.session == session, record.window == window, record.policy == policy,
+            isCurrent(record.createdAt)
+        else {
             return nil
         }
 
         return record
+    }
+
+    private func isCurrent(_ timestamp: Int) -> Bool {
+        // Compare untrusted timestamps before doing arithmetic with them.
+        let current = Int(now().timeIntervalSince1970)
+
+        return (current - window...current).contains(timestamp)
     }
 
     /// For a record `freshRecord` returned.
@@ -60,27 +69,29 @@ struct AuthCache {
         SHA256.hash(data: secret) == record.secretHash
     }
 
-    func remember(_ secret: [UInt8], for item: ItemID) throws {
-        guard window > 0, let session else {
+    func remember(_ secret: [UInt8], for item: ItemID, authenticatedAt: Date) throws {
+        let createdAt = Int(authenticatedAt.timeIntervalSince1970)
+
+        guard window > 0, let session, isCurrent(createdAt) else {
             return
         }
 
         let record = CacheRecord(
-            createdAt: Int(now().timeIntervalSince1970),
+            createdAt: createdAt,
+            window: window,
+            policy: policy,
             session: session,
             secretHash: Data(SHA256.hash(data: secret))
         )
 
         // Created anew, like every value the tool stores: a record left by an earlier build could not be read.
-        try records.replace(Self.recordID(for: item), with: [UInt8](JSONEncoder().encode(record)))
+        let encoded = try JSONEncoder().encode(record)
+        try forget(item)
+        try records.add([UInt8](encoded), as: Self.recordID(for: item))
     }
 
     func forget(_ item: ItemID) throws {
-        do {
-            try records.delete(Self.recordID(for: item))
-        } catch StoreError.notFound {
-            return
-        }
+        try records.deleteIfPresent(Self.recordID(for: item))
     }
 
     static func recordID(for item: ItemID) -> ItemID {

@@ -109,7 +109,7 @@ enum FuzzTarget {
                 shown = [item.service, item.account]
             case let .list(service):
                 shown = service.map { [$0] } ?? []
-            case .handover, .receive:
+            case .handover, .receive, .purge:
                 shown = []
             }
 

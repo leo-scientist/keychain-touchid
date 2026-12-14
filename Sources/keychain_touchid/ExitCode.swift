@@ -34,6 +34,10 @@ struct Failure: Equatable {
             self.init(code: .failure, message: "settings: \(error.message)")
         case let error as HandoverError:
             self.init(code: .failure, message: "hand-over: \(error.message)")
+        case PurgeError.cancelled:
+            self.init(code: .failure, message: "Nothing was removed.")
+        case PurgeError.incomplete:
+            self.init(code: .failure, message: "Some items remain. Check them in Keychain Access.")
         default:
             self.init(code: .failure, message: error.localizedDescription)
         }
@@ -60,6 +64,10 @@ struct Failure: Equatable {
         switch error {
         case .notFound:
             Failure(code: .notFound, message: "no such item, or it was not created by keytap")
+        case .changed:
+            Failure(code: .failure, message: "the item changed while entering the secret, try again")
+        case .ambiguousName:
+            Failure(code: .failure, message: "multiple items have equivalent names, resolve them in Keychain Access")
         case .duplicateItem:
             Failure(
                 code: .failure,

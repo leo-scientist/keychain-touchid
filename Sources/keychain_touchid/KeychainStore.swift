@@ -11,6 +11,8 @@ enum ItemState: Equatable {
 enum StoreError: Error, Equatable {
     case notFound
     case duplicateItem
+    case changed
+    case ambiguousName
     case accessDenied
     case locked
     case unexpected(OSStatus)
@@ -22,8 +24,6 @@ protocol SecretStore {
     func add(_ secret: [UInt8], as item: ItemID) throws
     func delete(_ item: ItemID) throws
     func list(service: String?) throws -> [ItemID]
-    /// Removes whatever item has this service and account, marked or not. Finding nothing is not an error.
-    func removeAny(_ item: ItemID) throws
     /// A locked keychain refuses every read, exactly as it refuses a program an item does not trust.
     func isLocked() throws -> Bool
 }
@@ -31,28 +31,60 @@ protocol SecretStore {
 extension SecretStore {
     private static var replaceAttempts: Int { 3 }
 
-    /// Writes a secret the only way the tool ever does: by creating the item, after removing whatever has its
-    /// name. Only an item's creator can read it silently, so a value must never be written into an item
-    /// somebody else created. See docs/keychain.md#writing-a-secret.
-    ///
-    /// Another process may put an item of its own there between the removal and the creation; that makes the
-    /// creation fail, and it is tried again.
+    /// Old builds stored the caller's exact bytes. Swift equality matches canonically equivalent spellings,
+    /// while the file-based Keychain needs the original bytes. Never choose between two matches.
+    func resolved(_ item: ItemID) throws -> ItemID {
+        guard !hasSimpleSpelling(item.service) || !hasSimpleSpelling(item.account) else {
+            return item
+        }
+
+        let matches = try list(service: item.service).filter { $0 == item }
+
+        guard matches.count <= 1 else {
+            throw StoreError.ambiguousName
+        }
+
+        guard let stored = matches.first else {
+            return item
+        }
+
+        return try Arguments.item(service: stored.service, account: stored.account)
+    }
+
+    func deleteIfPresent(_ item: ItemID) throws {
+        do {
+            try delete(item)
+        } catch StoreError.notFound {
+            return
+        }
+    }
+
+    /// Only remove marked items, even if the name changed hands while waiting for input.
     func replace(_ item: ItemID, with secret: [UInt8]) throws {
         // A locked keychain lets an item be removed but not created: the old value would be lost for nothing.
         guard try !isLocked() else {
             throw StoreError.locked
         }
 
-        for attempt in 1...Self.replaceAttempts {
-            try removeAny(item)
+        do {
+            try delete(item)
+        } catch StoreError.notFound {
+            throw StoreError.changed
+        }
 
+        for attempt in 1...Self.replaceAttempts {
             do {
                 return try add(secret, as: item)
             } catch StoreError.duplicateItem where attempt < Self.replaceAttempts {
-                continue
+                try deleteIfPresent(item)
             }
         }
     }
+}
+
+/// Common names that cannot have a different canonical spelling, so an exact query suffices.
+private func hasSimpleSpelling(_ name: String) -> Bool {
+    name.wholeMatch(of: /[a-z0-9._-]+/) != nil
 }
 
 /// Generic-password items in the file-based keychain, limited to those carrying `marker`.
@@ -155,10 +187,6 @@ struct KeychainStore: SecretStore {
         }
     }
 
-    func removeAny(_ item: ItemID) throws {
-        _ = try remove([identity(of: item)])
-    }
-
     func isLocked() throws -> Bool {
         var status = SecKeychainStatus()
         try check(SecKeychainGetStatus(keychain, &status))
@@ -167,7 +195,8 @@ struct KeychainStore: SecretStore {
     }
 
     func list(service: String?) throws -> [ItemID] {
-        let filter: [String: Any] = service.map { [kSecAttrService as String: $0] } ?? [:]
+        let filter: [String: Any] =
+            service.flatMap { hasSimpleSpelling($0) ? [kSecAttrService as String: $0] : nil } ?? [:]
         let query = query([
             [kSecClass as String: kSecClassGenericPassword], filter, ownership, searchScope,
             [
@@ -185,7 +214,9 @@ struct KeychainStore: SecretStore {
         try check(status)
         let rows = result as? [[String: Any]] ?? []
 
-        return rows.compactMap(Self.itemID).sorted { ($0.service, $0.account) < ($1.service, $1.account) }
+        return rows.compactMap(Self.itemID)
+            .filter { service == nil || $0.service == service }
+            .sorted { ($0.service, $0.account) < ($1.service, $1.account) }
     }
 
     private var ownership: [String: Any] {

@@ -29,19 +29,22 @@ import Testing
         #expect(try store.list(service: nil) == [item])
     }
 
-    @Test func replaceRemovesWhateverHadTheName() throws {
+    @Test func replaceLeavesAForeignItemAlone() throws {
         try keychain.addForeignItem(item)
 
-        try store.replace(item, with: bytes("value"))
+        #expect(throws: StoreError.changed) {
+            try store.replace(item, with: bytes("value"))
+        }
 
-        #expect(try store.state(of: item) == .own)
-        #expect(try store.read(item) == bytes("value"))
+        #expect(try store.state(of: item) == .foreign)
     }
 
-    @Test func replaceCreatesAnItemThatDidNotExist() throws {
-        try store.replace(item, with: bytes("value"))
+    @Test func replaceRefusesWhenTheOriginalHasDisappeared() throws {
+        #expect(throws: StoreError.changed) {
+            try store.replace(item, with: bytes("value"))
+        }
 
-        #expect(try store.read(item) == bytes("value"))
+        #expect(try store.state(of: item) == .absent)
     }
 
     @Test func addingTwiceIsRejected() throws {
@@ -140,17 +143,17 @@ import Testing
         #expect(try store.read(item) == binary)
     }
 
-    @Test func removeAnyTakesOutWhateverHasTheName() throws {
+    @Test func deleteIfPresentRemovesOnlyMarkedItems() throws {
         let other = ItemID(service: "kt-other", account: "sam")
         try store.add(bytes("value"), as: item)
         try keychain.addForeignItem(other)
 
-        try store.removeAny(item)
-        try store.removeAny(other)
-        try store.removeAny(ItemID(service: "kt-missing", account: "sam"))
+        try store.deleteIfPresent(item)
+        try store.deleteIfPresent(other)
+        try store.deleteIfPresent(ItemID(service: "kt-missing", account: "sam"))
 
         #expect(try store.state(of: item) == .absent)
-        #expect(try store.state(of: other) == .absent)
+        #expect(try store.state(of: other) == .foreign)
     }
 
     @Test func reportsWhetherTheKeychainIsLocked() throws {
@@ -182,8 +185,9 @@ import Testing
 
         #expect(try store.state(of: item) == .absent)
 
+        try store.add(bytes("initial"), as: item)
         try store.replace(item, with: bytes("value"))
-        try store.removeAny(item)
+        try store.deleteIfPresent(item)
 
         #expect(try elsewhere.store().state(of: item) == .foreign)
     }
@@ -237,7 +241,7 @@ import Testing
 
         #expect(store.secrets[item] == bytes("new"))
         #expect(store.unreadable.isEmpty)
-        #expect(store.calls == ["removeAny", "add", "removeAny", "add"])
+        #expect(store.calls == ["delete", "add", "delete", "add"])
     }
 
     @Test func replaceOnALockedKeychainRemovesNothing() {
@@ -264,6 +268,6 @@ import Testing
 
         #expect(store.secrets[item] == nil)
         #expect(store.foreignItems == [item])
-        #expect(store.calls == ["removeAny", "add", "removeAny", "add", "removeAny", "add"])
+        #expect(store.calls == ["delete", "add", "delete", "add", "delete", "add"])
     }
 }

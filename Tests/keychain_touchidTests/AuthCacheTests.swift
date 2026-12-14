@@ -18,14 +18,15 @@ import Testing
 
     private func cache(
         window: Int = 60,
+        policy: AuthPolicy = .any,
         session: SessionScope? = AuthCacheTests.session,
         after seconds: TimeInterval = 0
     ) -> AuthCache {
-        AuthCache(records: records, window: window, session: session, now: { Self.start + seconds })
+        AuthCache(records: records, window: window, policy: policy, session: session, now: { Self.start + seconds })
     }
 
     @Test func freshRecordCoversTheSecretItWasMadeFor() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         let record = try #require(cache(after: 30).freshRecord(for: item))
 
@@ -34,20 +35,52 @@ import Testing
     }
 
     @Test func recordIsValidUpToTheEndOfTheWindow() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         #expect(cache(after: 60).freshRecord(for: item) != nil)
         #expect(cache(after: 61).freshRecord(for: item) == nil)
     }
 
     @Test func recordFromTheFutureIsIgnored() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         #expect(cache(after: -1).freshRecord(for: item) == nil)
     }
 
+    @Test func aLongerWindowCannotReviveAnExpiredApproval() throws {
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
+
+        #expect(cache(window: 300, after: 120).freshRecord(for: item) == nil)
+    }
+
+    @Test func changedPolicyAndOldRecordFormatsRequireFreshApproval() throws {
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
+
+        #expect(cache(policy: .biometry).freshRecord(for: item) == nil)
+
+        let id = AuthCache.recordID(for: item)
+        let oldRecord = """
+            {"createdAt":1000000,"session":{"sessionID":100,"leaderStartedAt":1000,"terminal":7},"secretHash":""}
+            """
+        try cache().forget(item)
+        try records.add(bytes(oldRecord), as: id)
+
+        #expect(cache().freshRecord(for: item) == nil)
+    }
+
+    @Test func rememberingNeverRemovesAnUnrelatedItem() throws {
+        let id = AuthCache.recordID(for: item)
+        try keychain.addForeignItem(id)
+
+        #expect(throws: StoreError.duplicateItem) {
+            try cache().remember(secret, for: item, authenticatedAt: Self.start)
+        }
+
+        #expect(try records.state(of: id) == .foreign)
+    }
+
     @Test func recordFromAnotherSessionIsIgnored() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         let otherTab = SessionScope(sessionID: 200, leaderStartedAt: 2_000, terminal: 8)
 
@@ -56,7 +89,7 @@ import Testing
     }
 
     @Test func recordDoesNotCoverADifferentSecret() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         let record = try #require(cache().freshRecord(for: item))
 
@@ -73,6 +106,8 @@ import Testing
     func recordWithAnAbsurdTimestampIsIgnored(createdAt: Int) throws {
         let planted = CacheRecord(
             createdAt: createdAt,
+            window: 60,
+            policy: .any,
             session: try #require(Self.session),
             secretHash: Data(repeating: 0, count: 32)
         )
@@ -84,6 +119,8 @@ import Testing
     @Test func recordWrittenByAnyoneWithoutTheSecretDoesNotCoverIt() throws {
         let forged = CacheRecord(
             createdAt: Int(Self.start.timeIntervalSince1970),
+            window: 60,
+            policy: .any,
             session: try #require(Self.session),
             secretHash: Data(repeating: 0, count: 32)
         )
@@ -95,19 +132,19 @@ import Testing
     }
 
     @Test func disabledCacheStoresAndFindsNothing() throws {
-        try cache(window: 0).remember(secret, for: item)
-        try cache(session: nil).remember(secret, for: item)
+        try cache(window: 0).remember(secret, for: item, authenticatedAt: Self.start)
+        try cache(session: nil).remember(secret, for: item, authenticatedAt: Self.start)
 
         #expect(try records.list(service: nil).isEmpty)
 
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
 
         #expect(cache(window: 0).freshRecord(for: item) == nil)
     }
 
     @Test func rememberingAgainReplacesTheRecord() throws {
-        try cache().remember(secret, for: item)
-        try cache(after: 40).remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
+        try cache(after: 40).remember(secret, for: item, authenticatedAt: Self.start + 40)
 
         let record = try #require(cache(after: 70).freshRecord(for: item))
 
@@ -116,7 +153,7 @@ import Testing
     }
 
     @Test func forgetRemovesTheRecordAndToleratesItsAbsence() throws {
-        try cache().remember(secret, for: item)
+        try cache().remember(secret, for: item, authenticatedAt: Self.start)
         try cache().forget(item)
         try cache().forget(item)
 
@@ -142,7 +179,8 @@ import Testing
         for _ in 0..<RandomInput.iterations {
             let store = FakeStore()
             let window = random.int(in: 1...Settings.maxCacheSeconds)
-            let cache = AuthCache(records: store, window: window, session: Self.session, now: { Self.now })
+            let cache = AuthCache(
+                records: store, window: window, policy: .any, session: Self.session, now: { Self.now })
 
             store.secrets[AuthCache.recordID(for: item)] = forgedRecord(&random, window: window)
 
@@ -165,7 +203,7 @@ import Testing
         let hash = Data(random.bytes(upTo: 40)).base64EncodedString()
         let json = """
             {"createdAt":\(createdAt),"session":{"sessionID":100,"leaderStartedAt":1000,"terminal":\(terminal)},\
-            "secretHash":"\(hash)"}
+            "window":\(window),"policy":"any","secretHash":"\(hash)"}
             """
 
         return random.element(of: [bytes(json), random.bytes(upTo: 200), Array(bytes(json).dropLast())])

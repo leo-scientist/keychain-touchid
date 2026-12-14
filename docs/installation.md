@@ -158,29 +158,27 @@ secrets over to the new build:
    build, and only that one.
 3. The new build replaces the old one.
 
-Either every secret moves, or the update stops and every secret is back with
-the installed build.
+If the transfer fails, the installed build tries to restore every item it
+successfully removed. It reports any changes of name or failures to restore.
+The installed build runs the transfer, so fixes to `handover` take effect on
+updates started by a build that includes them.
 
 ### Why this is safe
 
 - **Secrets go only to a build that root installed.** `handover` gives them to
   the program at the one fixed path, and only if that file is owned by root and
-  neither it nor its directory can be changed by anyone else. A process that
-  merely runs as you cannot put a program there.
+  the file and its ancestors pass the [permission and ACL checks](settings.md#who-may-write-it).
 - **It still takes your confirmation.** The dialog says that all secrets are
   being handed to a new build, and who asked.
 - **A secret is only ever written by creating an item.** Only an item's creator
   can read it silently. The new build never writes into an item that already
-  exists, so a secret cannot land in an item another process put in the place
-  of one that was just removed. Such an item makes the creation fail; it is
-  then removed and the creation is tried again.
+  exists. A retry removes only items with the secret marker.
 - **Names and values travel as exact bytes** from one process to the other
   through a pipe. Nothing is written to a file, put on a command line or
   printed.
-- **Nothing is lost if the new build fails.** The installed build keeps each
-  secret in memory until the whole hand-over has succeeded, and takes all of
-  them back if it does not. Should taking one back fail as well, the tool names
-  it ([If the update stops](#if-the-update-stops)).
+- **Rollback starts after a successful deletion.** The installed build keeps
+  the original values in memory during the transfer. If it cannot restore
+  them under their original names, see [If the update stops](#if-the-update-stops).
 - **The old build loses access.** After the hand-over an item trusts only the
   new build.
 
@@ -207,6 +205,7 @@ that knows.
 | You denied the authentication | Nothing was changed. Run `make update` again |
 | The keychain is locked | Unlock it (it unlocks when you log in) and run `make update` again |
 | The new build could not store a secret | The tool says the hand-over was undone: every secret is back with the installed build. Fix the cause and run `make update` again |
+| The tool reports `recovered … as …` | Another item occupied the original name. Look for the reported `keytap-recovered-…` service under the original account in `keytap list`. The conflicting item was left untouched. |
 | The message names secrets that "could not be taken back" | Each of those is either still stored for the new build, which is gone, or not stored at all any more. `get` tells which. If it prints the value after asking for the Mac password, store it again as shown [below](#when-secrets-could-not-be-handed-over); otherwise store it again with `set` from wherever you keep it |
 
 One case is different: the hand-over worked, but the last step, moving the new
@@ -248,6 +247,7 @@ Never answer **Always Allow** for any other program
 
 - The binary exists, is owned by `root:wheel` and has mode `755`.
 - `/usr/local/bin` is owned by root and not writable by others.
+- The binary and settings paths pass the [ancestor and ACL checks](settings.md#who-may-write-it).
 - The signature is valid and the hardened runtime is on.
 - `keytap` found through `PATH` is the installed binary.
 - No unfinished update is left behind.
@@ -272,9 +272,11 @@ security delete-generic-password -s <service> -a <account>
 make purge
 ```
 
-Lists the secrets the tool stored and asks you to type `delete`. Any other
-answer, or none, removes nothing. Then each secret is deleted, together with its
-remembered authentication.
+Runs `keytap purge`, which lists the secrets and asks you to type `delete`.
+Any other answer or EOF cancels the operation. The command keeps the original
+names in memory and removes those entries and their remembered authentications.
+Display formatting never determines which items to delete. An older installed
+build without `purge` must be updated before using this target.
 
 - The question guards against a slip of the hand, nothing more: deleting a
   Keychain item needs no authentication, so there is no Touch ID prompt

@@ -12,6 +12,7 @@ enum Command: Equatable {
     case list(service: String?)
     case handover
     case receive
+    case purge
 }
 
 struct UsageError: Error, Equatable {
@@ -28,6 +29,7 @@ enum Arguments {
           keytap get    [--no-cache] <service> [account]  print the secret after authentication
           keytap delete <service> [account]               remove the secret
           keytap list   [service]                         list stored secrets (names only)
+          keytap purge                                    delete all stored secrets after confirmation (make purge)
           keytap --version                                print the version
           keytap handover                                 move the secrets to a new build (run by make update)
           keytap receive                                  take one secret from the build being replaced (run by handover)
@@ -79,12 +81,16 @@ enum Arguments {
             return .delete(try item(from: names, command: name, defaultAccount: defaultAccount))
         case "list":
             return .list(service: try serviceFilter(from: try split(rest, allowedOptions: []).names))
-        case "handover", "receive":
+        case "handover", "receive", "purge":
             guard rest.isEmpty else {
                 throw UsageError(message: "“\(name)” takes no arguments")
             }
 
-            return name == "handover" ? .handover : .receive
+            switch name {
+            case "purge": return .purge
+            case "handover": return .handover
+            default: return .receive
+            }
         default:
             throw UsageError(message: "unknown command “\(DisplayText.sanitized(name, maxLength: maxNameLength))”")
         }

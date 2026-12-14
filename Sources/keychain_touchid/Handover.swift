@@ -77,8 +77,8 @@ protocol Successor {
     func store(_ secret: [UInt8], as item: ItemID) throws
 }
 
-/// Moves every secret to the build that is about to replace this one, while this build is still the one
-/// the Keychain trusts. Either all of them move or none does. See docs/installation.md#updating.
+/// Moves readable secrets while the Keychain still trusts this build. On failure it tries to restore
+/// the items it removed. See docs/installation.md#updating.
 struct Handover {
     private static let attempts = 3
 
@@ -100,16 +100,13 @@ struct Handover {
 
         try successor.verify()
 
-        // A locked keychain refuses a read exactly as it refuses an untrusted program. Without this check
-        // every secret would be skipped as not trusted, and the update would go on without them.
-        guard try !store.isLocked() else {
-            throw HandoverError(message: "the keychain is locked; unlock it and run the update again")
-        }
+        try requireUnlocked()
 
         try await authenticator.authenticate(
             reason: PromptText.handoverReason(count: items.count, requester: requester)
         )
 
+        try requireUnlocked()
         let left = try handOver(items)
         output.note("handed over \(items.count - left.count) of \(items.count) secrets to the new build")
 
@@ -133,7 +130,10 @@ struct Handover {
                     continue
                 }
 
-                // Recorded before the move: a failed move has already removed the item, so it is taken back too.
+                // A locked keychain still allows deletion but prevents recreation.
+                try requireUnlocked()
+                try store.delete(item)
+                // Only a successful deletion needs undoing, including when the successor fails next.
                 handed.append((item, secret))
                 try move(secret, as: item)
             } catch {
@@ -153,22 +153,26 @@ struct Handover {
         do {
             return try store.read(item)
         } catch StoreError.accessDenied {
+            // A locked keychain and a lack of trust give the same error.
+            try requireUnlocked()
+
             return nil
         }
     }
 
-    private func move(_ secret: [UInt8], as item: ItemID) throws {
-        // The successor can only create the item once this one is gone: service and account identify an item.
-        try store.delete(item)
+    private func requireUnlocked() throws {
+        guard try !store.isLocked() else {
+            throw HandoverError(message: "the keychain is locked; unlock it and run the update again")
+        }
+    }
 
-        // The successor creates the item and refuses if anything is in its place. Between the removal and
-        // that moment another process may have put an item there, hoping to receive the secret; such an item
-        // is removed and the successor is asked again.
+    private func move(_ secret: [UInt8], as item: ItemID) throws {
         for attempt in 1...Self.attempts {
             do {
                 return try successor.store(secret, as: item)
             } catch _ where attempt < Self.attempts {
-                try store.removeAny(item)
+                try requireUnlocked()
+                try store.deleteIfPresent(item)
             }
         }
     }
@@ -197,7 +201,26 @@ struct Handover {
 
     /// Creates the item again under this build, in place of what the successor created.
     private func takeBack(_ secret: [UInt8], as item: ItemID) -> Bool {
-        (try? store.replace(item, with: secret)) != nil
+        do {
+            try requireUnlocked()
+            try store.deleteIfPresent(item)
+            try store.add(secret, as: item)
+
+            return true
+        } catch StoreError.duplicateItem {
+            // A foreign item now owns the name. Keep both values and tell the user where to find ours.
+            let recovery = ItemID(service: "keytap-recovered-\(UUID().uuidString)", account: item.account)
+
+            guard (try? store.add(secret, as: recovery)) != nil else {
+                return false
+            }
+
+            output.note("recovered \(DisplayText.described(item)) as \(DisplayText.described(recovery))")
+
+            return true
+        } catch {
+            return false
+        }
     }
 }
 
@@ -206,48 +229,30 @@ struct InstalledSuccessor: Successor {
     static let defaultPath = "/usr/local/bin/keytap.new"
 
     let path: String
-    let requiredOwner: uid_t
+    let trust: RootOwned
 
-    init(path: String = defaultPath, requiredOwner: uid_t = 0) {
+    init(path: String = defaultPath, trust: RootOwned = .system) {
         self.path = path
-        self.requiredOwner = requiredOwner
+        self.trust = trust
     }
 
-    /// Only root can put a program at a root-owned path in a root-owned directory, so secrets can only ever
-    /// be handed to a build that root installed.
     func verify() throws {
-        try verify(path, type: S_IFREG, description: "the new build \(path)")
-        try verify(
-            URL(fileURLWithPath: path).deletingLastPathComponent().path,
-            type: S_IFDIR,
-            description: "the directory of the new build"
-        )
+        let file: FileHandle?
+
+        do {
+            file = try trust.openFile(at: path)
+        } catch {
+            throw HandoverError(message: error.message)
+        }
+
+        guard file != nil else {
+            throw HandoverError(message: "the new build \(path) is missing")
+        }
     }
 
     func store(_ secret: [UInt8], as item: ItemID) throws {
         guard try run(["receive"], input: HandoverRecord.encode(secret, for: item)) else {
             throw HandoverError(message: "the new build could not store \(DisplayText.described(item))")
-        }
-    }
-
-    private func verify(_ path: String, type: mode_t, description: String) throws {
-        var info = stat()
-
-        guard lstat(path, &info) == 0 else {
-            throw HandoverError(message: "\(description) is missing")
-        }
-
-        switch RootOwned.problem(owner: info.st_uid, mode: info.st_mode, type: type, requiredOwner: requiredOwner) {
-        case .wrongType:
-            let kind = type == S_IFDIR ? "a directory" : "a regular file"
-
-            throw HandoverError(message: "\(description) is not \(kind)")
-        case .wrongOwner, .writableByOthers:
-            throw HandoverError(
-                message: "\(description) must be owned by user id \(requiredOwner) "
-                    + "and not writable by group or others")
-        case nil:
-            return
         }
     }
 
