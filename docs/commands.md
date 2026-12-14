@@ -11,11 +11,14 @@ Code: `Main.swift`, `Arguments.swift`, `Commands.swift`, `SecretInput.swift`,
    same happens with `keytap <version>`.
 2. The arguments are parsed into a command. A mistake ends the run with code 2,
    the message and the usage text on stderr.
-3. The settings file is loaded ([settings.md](settings.md)). A file that exists
+3. `set`, `delete` and `purge` take a shared lock on the installation
+   directory for the duration of the command. An update holding the exclusive
+   lock stops these commands with code 1 before they touch the Keychain.
+4. The settings file is loaded ([settings.md](settings.md)). A file that exists
    but is not acceptable, or a directory for it that others can write, ends the
    run with code 1, whatever the command.
-4. The command runs.
-5. Any error becomes one line on stderr, prefixed with `keytap:`, and
+5. The command runs.
+6. Any error becomes one line on stderr, prefixed with `keytap:`, and
    an [exit code](#exit-codes). If stderr cannot be written, the exit code is
    still delivered.
 
@@ -75,13 +78,20 @@ in Keychain Access. `list` includes all matching spellings.
    Anything but *own* ends with "not found" (code 4). This comes first so that a
    missing item never costs the user a prompt.
 2. Unless `--no-cache` was given, look for a remembered authentication
-   ([reuse-window.md](reuse-window.md)). If one is valid for this secret, print
-   the secret, write `authentication reused from N s ago` to stderr, and stop.
+   ([reuse-window.md](reuse-window.md)). Reject a different generation before
+   reading the value. A matching generation allows a read to verify the hash.
+   If all checks pass, print the secret, write `authentication reused from N s ago`
+   to stderr, and stop.
 3. Ask for authentication ([authentication.md](authentication.md)). A refusal
-   ends with code 3; the Keychain has not been read.
-4. Read the secret and print it.
-5. If the reuse window is on, remember the authentication. A failure here is a
-   warning on stderr and does not change the exit code.
+   ends with code 3 without printing the secret.
+4. Read the secret and check that its generation matches the one captured
+   before the prompt. Before printing any value, including on a cache hit,
+   verify that the original Keychain reference is still valid. A replacement
+   may carry the same UUID. If the item changed, stop without printing the
+   value or remembering the approval.
+5. If the reuse window is on, remember the authentication while the original
+   item still exists. A failure here is a warning on stderr and does not
+   change the exit code.
 
 ## `set`
 
@@ -96,13 +106,15 @@ in Keychain Access. `list` includes all matching spellings.
    ([keychain.md](keychain.md#writing-a-secret)):
    1. If the keychain is locked, stop with code 1. A locked keychain lets an
       item be removed but not created, so going on would lose the old value.
-   2. Remove the marked item. Stop if it disappeared or an unmarked item
-      replaced it while the user was entering the secret. Create the new item,
-      retrying only with marker-scoped removal.
-   3. If that fails and the old item is gone, say so on stderr. The old value
-      is never read, because that would be a read without authentication, so
-      it cannot be put back.
-5. Report on stderr: `created …` or `updated …`.
+   2. Remove the item by the reference obtained before asking for the value.
+      Stop if it disappeared or was replaced. Create the new item once. If
+      another writer already claimed the name, leave its item in place.
+   3. If creation fails after removal, say so on stderr even when the
+      Keychain has become unavailable. The command cannot put back the old
+      value because it never reads it without authentication.
+5. After either successful write, remove any remembered authentication for
+   the name. A failure to remove it produces a warning.
+6. Report on stderr: `created …` or `updated …`.
 
 There is no authentication: any process running as the user can overwrite a
 Keychain item anyway, so a prompt would protect nothing.
@@ -130,8 +142,9 @@ and a hostile name; one item must stay one line with one tab.
 
 `make purge` runs this command. It lists the marked items on stderr and asks
 for the exact word `delete`. Any other input or EOF cancels the operation.
-It validates and deletes the original service and account pairs from that
-list, keeping their exact bytes. Invalid names and failed deletions are
+It captures item references with the names, without reading any values.
+After confirmation it checks the original names and removes only those
+references. Replacements, invalid names and failed deletions are
 reported individually. Cancellation or an incomplete purge returns code 1.
 
 ## `handover`
@@ -141,11 +154,15 @@ that is about to replace this one, while this build is still the one the
 Keychain trusts; [installation.md](installation.md#updating) explains why and
 what makes it safe.
 
-1. List the tool's own secrets. With none, stop.
+1. List the tool's own secrets. Report and skip recovery copies left from
+   previous attempts so their original service names stay intact. If no
+   other items remain, stop before authentication.
 2. Check the successor, `/usr/local/bin/keytap.new`: it must be a
-   regular file owned by root and not writable by group or others, in a
+   regular executable file owned by root and not writable by group or others, in a
    directory with the same properties. All ancestors and ACLs are checked as
-   for the [settings file](settings.md#who-may-write-it). Otherwise stop with code 1.
+   for the [settings file](settings.md#who-may-write-it). The sender also checks
+   the signature and requires the hardened runtime. A failure stops the transfer
+   with code 1 before authentication.
 3. Check that the keychain is unlocked. A locked keychain refuses a read just
    as it refuses an untrusted program, so without this check every secret
    would be skipped and the update would go on without them. Stop with code 1.
@@ -156,16 +173,22 @@ what makes it safe.
       stores, or if this build is not trusted to read it. The read is made
       without letting the Keychain ask the user. On access denial, check
       for a locked keychain before classifying the item as untrusted.
-   2. Check the lock again before removing the item. The successor can only
-      create it once it is gone, because service and account identify an item.
-   3. Run the successor's [`receive`](#receive), feeding it the names and the
-      secret through a pipe.
-   4. If that fails, remove only a marked item and retry, up to three attempts.
-6. On failure, take back only items this build successfully removed. If an
-   unmarked item now occupies a name, try a unique `keytap-recovered-…` service
-   with the original account and report the new name. The error lists any
-   secrets that could not be restored.
-7. Report how many secrets were handed over.
+   2. Create a recovery copy in the same Keychain under `keytap-recovered-<UUID>`
+      with the original account and the service name in the comment. If creation
+      fails, leave the original in place.
+   3. Check the lock again. Remove the item by the reference obtained with
+      its value. A concurrent `set` creates a different item and stops the transfer.
+   4. Run the successor's [`receive`](#receive), feeding it the names, secret
+      and transfer ID through a pipe. Retry only while the name is free, up
+      to three attempts.
+6. On failure, restore only items this build successfully removed. Rollback
+   can remove a successor item only with the matching transfer ID. Once a
+   transfer is confirmed, a missing item is a concurrent change. Leave the
+   original name alone and report the recovery copy. Only a receiver that
+   failed before confirming may have left the original name vacant.
+7. Remove each recovery copy after successful rollback of its item or after
+   the whole transfer succeeds. Report any cleanup errors and the number of
+   secrets handed over on success.
 
 The successor is started with an empty environment and the single argument
 `receive`.
@@ -174,13 +197,14 @@ The successor is started with an empty environment and the single argument
 
 The other half of the hand-over, run by `handover` in the new build.
 
-1. Read one record from stdin: service, account and secret, each as a 4-byte
-   big-endian length followed by that many bytes. The names travel this way
+1. Read one record from stdin. Service, account, secret and transfer UUID each
+   have a 4-byte big-endian length followed by that many bytes. The UUID is
+   36 ASCII bytes. Older senders omit the entire fourth field. The names travel this way
    rather than as arguments because the system rewrites the characters of
    program arguments, and the Keychain compares names byte for byte.
 2. Refuse a record that is malformed, has names the tool does not store
    ([Names](#names)), or an empty or oversized secret.
-3. **Create** the item. If an item with that service and account exists, marked
+3. **Create** the item with the transfer ID if provided. If an item with that service and account exists, marked
    or not, fail with code 1 and leave it untouched.
 
 It never updates an item, which is the point: the Keychain trusts an item's
@@ -207,8 +231,10 @@ by them. There is no authentication, as with `set`: storing a value needs none.
 
 - stdout carries only what a script consumes: the secret (`get`) or the listing
   (`list`).
-- `get` prints the secret byte for byte and adds a newline only when stdout is a
-  terminal.
+- `get` writes the exact bytes to a file or pipe. On a terminal it prints safe
+  UTF-8 text with a trailing newline. Invalid UTF-8, control and formatting
+  characters, and line separators cause exit code 1 without printing the
+  secret or writing a new cache record. Redirect stdout for such values.
 - Everything meant for a person goes to stderr.
 
 ## Exit codes

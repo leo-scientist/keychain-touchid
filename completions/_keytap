@@ -3,7 +3,7 @@
 # See docs/installation.md#shell-completion.
 
 _keytap_names() {
-  local field=$1 service=$2
+  local field=$1 parse_options=$2 service=$3
   local -a filter names
 
   if [[ -n $service ]]; then
@@ -11,6 +11,11 @@ _keytap_names() {
   fi
 
   names=(${(f)"$(keytap list "${filter[@]}" 2>/dev/null | cut -f$field | sort -u)"})
+
+  if (( parse_options )); then
+    names=("${(@)names:#-*}")
+  fi
+
   compadd -a names
 }
 
@@ -27,16 +32,25 @@ _keytap() {
     return
   fi
 
-  local command=$words[2]
-  local -a names=(${words[3,CURRENT-1]:#-*})
+  local command=$words[2] word
+  local -a names
+  local -i parse_options=1
 
-  if [[ $command == get && $PREFIX == -* ]]; then
+  for word in "${(@)words[3,CURRENT-1]}"; do
+    if (( parse_options )) && [[ $word == -- ]]; then
+      parse_options=0
+    elif (( ! parse_options )) || [[ $word != -* ]]; then
+      names+=("$word")
+    fi
+  done
+
+  if (( parse_options )) && [[ $command == get && $PREFIX == -* ]]; then
     compadd -- --no-cache
   elif (( ${#names} == 0 )) && [[ $command == (get|set|delete|list) ]]; then
-    _keytap_names 1
+    _keytap_names 1 "$parse_options"
   elif (( ${#names} == 1 )) && [[ $command == (get|set|delete) ]]; then
     # The word is as typed, with its quotes and backslashes; `list` needs the name itself.
-    _keytap_names 2 "${(Q)names[1]}"
+    _keytap_names 2 "$parse_options" "${(Q)names[1]}"
   fi
 }
 

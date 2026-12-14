@@ -50,10 +50,12 @@ make build LDFLAGS=-Wl,-dead_strip
 `swift format` comes with the toolchain; `.swift-format` holds the few settings
 that differ from its defaults. The formatter has the last word on layout.
 
-`make smoke` covers what the unit tests cannot reach: the entry point and exit
-codes of the real binary. It stays away from the Keychain and the settings file,
+`make smoke` checks the entry point and exit codes of the real binary,
+including a usage error when the reader of a stderr pipe has exited.
+It stays away from the Keychain and the settings file,
 so it runs anywhere, CI included. It also checks that the version the binary
-prints has an entry in `CHANGELOG.md`.
+prints has an entry in `CHANGELOG.md`. `Tests/completion.zsh` tests completion
+with a stubbed `keytap list`, including quoted names and names after `--`.
 
 To run one suite or test, pass the plugin path yourself:
 
@@ -102,8 +104,8 @@ finds nothing to hand over.
   fakes for the Keychain store, the authenticator and the successor build. This
   is where the central properties are proven: a refused authentication never
   reaches the Keychain, a missing item never prompts, a reuse does not extend
-  the window, an item planted during a hand-over never receives the secret, and
-  a failed hand-over takes every secret back.
+  the window, a concurrent replacement survives rollback, and a failed
+  restoration leaves a recovery copy in the Keychain.
 - **Keychain code** (`KeychainStoreTests`, `AuthCacheTests` and the Unicode
   cases in `CommandsTests`) runs against a
   throwaway keychain file created for each test and deleted afterwards. It is
@@ -213,7 +215,8 @@ do not cover any of this.
 | A22 | With only test items stored, one of them `printf v \| keytap set 'kt\tback' "$USER"`: `make purge`, answer `delete` | The list shows `kt\tback` as typed; every item is reported `removed`; `keytap list` prints nothing |
 | A23 | `sudo make update` | Refused before anything is built, with a hint to run it without `sudo`; the installed build is untouched |
 
-Afterwards remove `kt-foreign` with `security delete-generic-password`.
+Afterwards remove the `kt-foreign` test entry in Keychain Access after
+checking its account and keychain.
 
 ### Reuse window
 

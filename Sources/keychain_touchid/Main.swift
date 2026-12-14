@@ -7,6 +7,8 @@ struct KeychainTouchID {
     static let version = "0.2.1"
 
     static func main() async {
+        // A closed diagnostic pipe must not replace the command's exit code with SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         let code = await run(Array(CommandLine.arguments.dropFirst()))
 
         exit(code.rawValue)
@@ -27,6 +29,10 @@ struct KeychainTouchID {
 
         do {
             let command = try Arguments.parse(arguments, defaultAccount: currentUserName())
+            let lock = try InstallationLock.acquire(for: command)
+
+            defer { withExtendedLifetime(lock) {} }
+
             let settings = try Settings.load()
             try await commands(with: settings).run(command)
 

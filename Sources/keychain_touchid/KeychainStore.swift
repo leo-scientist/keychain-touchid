@@ -18,18 +18,54 @@ enum StoreError: Error, Equatable {
     case unexpected(OSStatus)
 }
 
+/// The removal targets the very item that supplied the value, even if its name changes hands.
+struct StoredSecret {
+    let value: [UInt8]
+    let generation: UUID?
+    let remove: () throws -> Void
+}
+
+/// The old item has already been removed, so a failed write cannot be undone.
+struct ReplacementError: Error {
+    let cause: any Error
+}
+
+/// A metadata-only snapshot for operations that wait for user input.
+struct ListedItem {
+    let id: ItemID
+    let generation: UUID?
+    let originalService: String?
+    let requirePresent: () throws -> Void
+    let remove: () throws -> Void
+}
+
 protocol SecretStore {
     func state(of item: ItemID) throws -> ItemState
-    func read(_ item: ItemID) throws -> [UInt8]
-    func add(_ secret: [UInt8], as item: ItemID) throws
-    func delete(_ item: ItemID) throws
-    func list(service: String?) throws -> [ItemID]
+    func readItem(_ item: ItemID) throws -> StoredSecret
+    func add(_ secret: [UInt8], as item: ItemID, transfer: UUID?, originalService: String?) throws
+    func delete(_ item: ItemID, transfer: UUID?) throws
+    func capture(_ item: ItemID) throws -> ListedItem
+    func snapshot(service: String?) throws -> [ListedItem]
     /// A locked keychain refuses every read, exactly as it refuses a program an item does not trust.
     func isLocked() throws -> Bool
 }
 
 extension SecretStore {
-    private static var replaceAttempts: Int { 3 }
+    func list(service: String?) throws -> [ItemID] {
+        try snapshot(service: service).map(\.id)
+    }
+
+    func read(_ item: ItemID) throws -> [UInt8] {
+        try readItem(item).value
+    }
+
+    func add(_ secret: [UInt8], as item: ItemID, transfer: UUID? = nil) throws {
+        try add(secret, as: item, transfer: transfer, originalService: nil)
+    }
+
+    func delete(_ item: ItemID) throws {
+        try delete(item, transfer: nil)
+    }
 
     /// Old builds stored the caller's exact bytes. Swift equality matches canonically equivalent spellings,
     /// while the file-based Keychain needs the original bytes. Never choose between two matches.
@@ -51,33 +87,26 @@ extension SecretStore {
         return try Arguments.item(service: stored.service, account: stored.account)
     }
 
-    func deleteIfPresent(_ item: ItemID) throws {
+    func deleteIfPresent(_ item: ItemID, transfer: UUID? = nil) throws {
         do {
-            try delete(item)
+            try delete(item, transfer: transfer)
         } catch StoreError.notFound {
             return
         }
     }
 
-    /// Only remove marked items, even if the name changed hands while waiting for input.
-    func replace(_ item: ItemID, with secret: [UInt8]) throws {
+    func replace(_ original: ListedItem, with secret: [UInt8]) throws {
         // A locked keychain lets an item be removed but not created: the old value would be lost for nothing.
         guard try !isLocked() else {
             throw StoreError.locked
         }
 
-        do {
-            try delete(item)
-        } catch StoreError.notFound {
-            throw StoreError.changed
-        }
+        try original.remove()
 
-        for attempt in 1...Self.replaceAttempts {
-            do {
-                return try add(secret, as: item)
-            } catch StoreError.duplicateItem where attempt < Self.replaceAttempts {
-                try deleteIfPresent(item)
-            }
+        do {
+            try add(secret, as: original.id)
+        } catch {
+            throw ReplacementError(cause: error)
         }
     }
 }
@@ -147,11 +176,13 @@ struct KeychainStore: SecretStore {
         return try exists(identity(of: item)) ? .foreign : .absent
     }
 
-    func read(_ item: ItemID) throws -> [UInt8] {
+    func readItem(_ item: ItemID) throws -> StoredSecret {
         let query = query([
             identity(of: item), ownership, searchScope,
             [
                 kSecReturnData as String: true,
+                kSecReturnRef as String: true,
+                kSecReturnAttributes as String: true,
                 kSecMatchLimit as String: kSecMatchLimitOne,
             ],
         ])
@@ -162,16 +193,43 @@ struct KeychainStore: SecretStore {
             throw Self.error(for: status)
         }
 
-        guard let data = result as? Data else {
+        guard let row = result as? [String: Any], let data = row[kSecValueData as String] as? Data else {
             throw StoreError.unexpected(errSecInternalError)
         }
 
-        return [UInt8](data)
+        let captured = try listedItem(item, row: row)
+
+        return StoredSecret(value: [UInt8](data), generation: captured.generation, remove: captured.remove)
     }
 
-    func add(_ secret: [UInt8], as item: ItemID) throws {
+    private func generation(of row: [String: Any]) -> UUID? {
+        (row[kSecAttrGeneric as String] as? Data).flatMap {
+            UUID(uuidString: String(decoding: $0, as: UTF8.self))
+        }
+    }
+
+    private func reference(for row: [String: Any]) throws -> SecKeychainItem {
+        guard let reference = row[kSecValueRef as String] as CFTypeRef?,
+            CFGetTypeID(reference) == SecKeychainItemGetTypeID()
+        else {
+            throw StoreError.unexpected(errSecInternalError)
+        }
+
+        return reference as! SecKeychainItem
+    }
+
+    private func checkReference(_ status: OSStatus) throws {
+        if [errSecItemNotFound, errSecInvalidItemRef, errSecInvalidRecord].contains(status) {
+            throw StoreError.changed
+        }
+
+        try check(status)
+    }
+
+    func add(_ secret: [UInt8], as item: ItemID, transfer: UUID?, originalService: String?) throws {
         let attributes = query([
-            identity(of: item), ownership,
+            identity(of: item), ownership, generationAttribute(transfer ?? UUID()),
+            originalService.map { [kSecAttrComment as String: $0] } ?? [:],
             [
                 kSecUseKeychain as String: keychain,
                 kSecValueData as String: Data(secret),
@@ -181,10 +239,23 @@ struct KeychainStore: SecretStore {
         try check(SecItemAdd(attributes, nil))
     }
 
-    func delete(_ item: ItemID) throws {
-        guard try remove([identity(of: item), ownership]) else {
+    func delete(_ item: ItemID, transfer: UUID?) throws {
+        let filter = identity(of: item).merging(generationAttribute(transfer)) { _, new in new }
+
+        guard let captured = try matching(filter).first else {
             throw StoreError.notFound
         }
+
+        try captured.remove()
+    }
+
+    /// A transfer uses its own ID. Every other write gets a fresh ID, even for identical bytes.
+    private func generationAttribute(_ generation: UUID?) -> [String: Any] {
+        guard let generation else {
+            return [:]
+        }
+
+        return [kSecAttrGeneric as String: Data(generation.uuidString.utf8)]
     }
 
     func isLocked() throws -> Bool {
@@ -194,13 +265,29 @@ struct KeychainStore: SecretStore {
         return status & kSecUnlockStateStatus == 0
     }
 
-    func list(service: String?) throws -> [ItemID] {
+    func capture(_ item: ItemID) throws -> ListedItem {
+        guard let original = try matching(identity(of: item)).first else {
+            throw StoreError.changed
+        }
+
+        return original
+    }
+
+    func snapshot(service: String?) throws -> [ListedItem] {
         let filter: [String: Any] =
             service.flatMap { hasSimpleSpelling($0) ? [kSecAttrService as String: $0] : nil } ?? [:]
+
+        return try matching(filter)
+            .filter { service == nil || $0.id.service == service }
+            .sorted { ($0.id.service, $0.id.account) < ($1.id.service, $1.id.account) }
+    }
+
+    private func matching(_ filter: [String: Any]) throws -> [ListedItem] {
         let query = query([
             [kSecClass as String: kSecClassGenericPassword], filter, ownership, searchScope,
             [
                 kSecReturnAttributes as String: true,
+                kSecReturnRef as String: true,
                 kSecMatchLimit as String: kSecMatchLimitAll,
             ],
         ])
@@ -212,11 +299,17 @@ struct KeychainStore: SecretStore {
         }
 
         try check(status)
-        let rows = result as? [[String: Any]] ?? []
+        guard let rows = result as? [[String: Any]] else {
+            throw StoreError.unexpected(errSecInternalError)
+        }
 
-        return rows.compactMap(Self.itemID)
-            .filter { service == nil || $0.service == service }
-            .sorted { ($0.service, $0.account) < ($1.service, $1.account) }
+        return try rows.compactMap { row -> ListedItem? in
+            guard let item = Self.itemID(from: row) else {
+                return nil
+            }
+
+            return try listedItem(item, row: row)
+        }
     }
 
     private var ownership: [String: Any] {
@@ -227,35 +320,47 @@ struct KeychainStore: SecretStore {
         [kSecMatchSearchList as String: [keychain]]
     }
 
-    /// Removes every matching item and tells whether there was any.
-    ///
-    /// Goes through item references rather than `SecItemDelete`, which refuses an item another program
-    /// created (`errSecInvalidOwnerEdit`), including one stored by an earlier build of this tool.
-    /// See docs/keychain.md#what-another-program-can-do.
-    private func remove(_ criteria: [[String: Any]]) throws -> Bool {
-        let query = query(
-            criteria + [
-                searchScope,
-                [
-                    kSecReturnRef as String: true,
-                    kSecMatchLimit as String: kSecMatchLimitAll,
-                ],
-            ])
+    private func listedItem(_ item: ItemID, row: [String: Any]) throws -> ListedItem {
+        let reference = try reference(for: row)
+        let generic = row[kSecAttrGeneric as String] as? Data
+        let requirePresent = { [self] in
+            // Passing no output pointers checks the original record without reading its value.
+            try checkReference(SecKeychainItemCopyAttributesAndData(reference, nil, nil, nil, nil, nil))
+            try checkAttributes(of: reference, item: item, generic: generic)
+        }
+
+        return ListedItem(
+            id: item, generation: generation(of: row), originalService: row[kSecAttrComment as String] as? String,
+            requirePresent: requirePresent,
+            remove: {
+                try requirePresent()
+                try checkReference(SecKeychainItemDelete(reference))
+            }
+        )
+    }
+
+    /// Editing the marker or names in place can leave the original reference valid.
+    private func checkAttributes(of reference: SecKeychainItem, item: ItemID, generic: Data?) throws {
+        let query = query([
+            searchScope,
+            [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecMatchItemList as String: [reference],
+                kSecReturnAttributes as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne,
+            ],
+        ])
         var result: CFTypeRef?
-        let status = SecItemCopyMatching(query, &result)
+        try checkReference(SecItemCopyMatching(query, &result))
 
-        guard status != errSecItemNotFound else {
-            return false
+        guard let attributes = result as? [String: Any], let current = Self.itemID(from: attributes),
+            current.service.utf8.elementsEqual(item.service.utf8),
+            current.account.utf8.elementsEqual(item.account.utf8),
+            attributes[kSecAttrDescription as String] as? String == marker,
+            attributes[kSecAttrGeneric as String] as? Data == generic
+        else {
+            throw StoreError.changed
         }
-
-        try check(status)
-        let references = result as? [SecKeychainItem] ?? []
-
-        for reference in references {
-            try check(SecKeychainItemDelete(reference))
-        }
-
-        return !references.isEmpty
     }
 
     private func identity(of item: ItemID) -> [String: Any] {

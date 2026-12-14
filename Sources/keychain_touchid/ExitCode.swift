@@ -34,6 +34,10 @@ struct Failure: Equatable {
             self.init(code: .failure, message: "settings: \(error.message)")
         case let error as HandoverError:
             self.init(code: .failure, message: "hand-over: \(error.message)")
+        case let error as InstallationLock.Failure:
+            self.init(code: .failure, message: error.message)
+        case OutputError.unsafeForTerminal:
+            self.init(code: .failure, message: "cannot display this secret safely in a terminal; redirect stdout")
         case PurgeError.cancelled:
             self.init(code: .failure, message: "Nothing was removed.")
         case PurgeError.incomplete:
@@ -65,15 +69,14 @@ struct Failure: Equatable {
         case .notFound:
             Failure(code: .notFound, message: "no such item, or it was not created by keytap")
         case .changed:
-            Failure(code: .failure, message: "the item changed while entering the secret, try again")
+            Failure(code: .failure, message: "the item changed during the operation, try again")
         case .ambiguousName:
             Failure(code: .failure, message: "multiple items have equivalent names, resolve them in Keychain Access")
         case .duplicateItem:
             Failure(
                 code: .failure,
-                message: "an item with this service and account exists but was not created by keytap; "
-                    + "remove it first (security delete-generic-password -s <service> -a <account>) "
-                    + "or choose another name"
+                message: "an item with this service and account already exists; "
+                    + "check the login keychain in Keychain Access or choose another name"
             )
         case .accessDenied:
             Failure(code: .authentication, message: "the Keychain denied access to the item")

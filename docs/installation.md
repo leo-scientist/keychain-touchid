@@ -73,11 +73,12 @@ released: do not build them.
 1. Builds the release binary (`swift build -c release`).
 2. Signs it ad hoc with the hardened runtime
    (`codesign --sign - --force --options runtime`).
-3. Creates `/usr/local/bin`, `/usr/local/etc` and
+3. Checks existing binary and settings paths, then creates `/usr/local/bin`, `/usr/local/etc` and
    `/usr/local/share/zsh/site-functions` if they do not exist.
 4. Installs the binary as `/usr/local/bin/keytap`, owner
-   `root:wheel`, mode `755`. If a different build is already installed, the
-   secrets are first [handed over](#updating) to the new one.
+   `root:wheel`, mode `755`. An identical installed binary stays in place.
+   If a different build is already installed, the secrets are first
+   [handed over](#updating) to the new one.
 5. If there is no settings file, installs the commented sample as
    `/usr/local/etc/keytap.conf`, owner `root:wheel`, mode `644`. An
    existing file is left alone.
@@ -116,7 +117,9 @@ password until it is [stored again](#when-secrets-could-not-be-handed-over).
 ## Shell completion
 
 In zsh, Tab completes the commands, then the service and account names of
-stored secrets, taken from `keytap list`. That never reads a value and never
+stored secrets, taken from `keytap list`. It suggests names starting with a
+dash only after `--`, as in `keytap get -- -svc`. For an account literally named
+`--`, use `keytap get -- svc --`. Listing never reads a value and never
 asks for Touch ID. The file comes from `completions/_keytap`; the directory it
 is installed in is on zsh's default `fpath`. If completion does not start in a
 new terminal, your `~/.zshrc` must call `compinit`.
@@ -149,12 +152,17 @@ stored, and macOS would ask for the Mac password on every read of every secret.
 While the installed build is still the one the Keychain trusts, it hands its
 secrets over to the new build:
 
-1. The new build is installed next to the old one as
-   `/usr/local/bin/keytap.new`, owned by root.
+1. The installer takes an exclusive lock on `/usr/local/bin` for the live
+   installation. Other installs, updates and uninstalls stop while it is held.
+   It stages `/usr/local/bin/keytap.new` as root and checks both binary paths,
+   their signatures and hardened runtime, and the settings before running any sender.
+   This also protects the first transfer from `0.2.1` against invalid paths
+   and settings. Staging a package under `DESTDIR` uses no lock.
 2. The installed build runs `keytap handover`
    ([commands.md](commands.md#handover)). It asks for one authentication that
-   names the number of secrets, then for each secret: reads it, removes the
-   item, and has the new build create it again. The new item trusts the new
+   names the number of secrets. A sender with recovery support creates a
+   recovery copy in the login keychain before removing each original item
+   and asking the new build to create it again. The new item trusts the new
    build, and only that one.
 3. The new build replaces the old one.
 
@@ -163,22 +171,31 @@ successfully removed. It reports any changes of name or failures to restore.
 The installed build runs the transfer, so fixes to `handover` take effect on
 updates started by a build that includes them.
 
+`set`, `delete` and `purge` share the same directory lock. An update cannot
+begin while one of them is running, and they cannot start during the update.
+The sender and receiver can run under the installer's lock. Older writers
+such as `0.2.1` do not participate. Avoid writes while updating those builds.
+
 ### Why this is safe
 
 - **Secrets go only to a build that root installed.** `handover` gives them to
   the program at the one fixed path, and only if that file is owned by root and
   the file and its ancestors pass the [permission and ACL checks](settings.md#who-may-write-it).
+  The sender checks that the program is executable, has a valid signature and
+  uses the hardened runtime, even when called directly.
 - **It still takes your confirmation.** The dialog says that all secrets are
   being handed to a new build, and who asked.
 - **A secret is only ever written by creating an item.** Only an item's creator
   can read it silently. The new build never writes into an item that already
-  exists. A retry removes only items with the secret marker.
+  exists. The sender retries only while the name is free.
 - **Names and values travel as exact bytes** from one process to the other
   through a pipe. Nothing is written to a file, put on a command line or
   printed.
-- **Rollback starts after a successful deletion.** The installed build keeps
-  the original values in memory during the transfer. If it cannot restore
-  them under their original names, see [If the update stops](#if-the-update-stops).
+- **Recovery copies stay in the Keychain** until the transfer succeeds or
+  the original item is restored. Rollback removes only items tagged with
+  the matching transfer ID. A concurrent `set` is left alone and an item
+  deleted after confirmation is not recreated at its original name. If restoration
+  fails, see [If the update stops](#if-the-update-stops).
 - **The old build loses access.** After the hand-over an item trusts only the
   new build.
 
@@ -188,32 +205,38 @@ cannot stop halfway; to stop the update, cancel the Touch ID dialog. After a
 Ctrl+C there, `make` stops once the new build is in place, without checking
 it: run `make verify`.
 
-One narrow risk remains: nothing can ignore `kill -9` or a crash. If the
-installed build ends that way while secrets move, those already moved can be
-read only with the Mac password; store them again as shown
-[below](#when-secrets-could-not-be-handed-over). A secret that was between its
-removal and its creation by the new build is gone; store it again with `set`.
+A crash or `kill -9` can interrupt the update. If that happens, check
+`keytap list` for `keytap-recovered-…` services under the original accounts
+before retrying or running `purge`. In Keychain Access, open each recovery
+copy in the login keychain. Its comment gives the original service name so
+you can distinguish copies for the same account. A retry reports these copies
+and leaves them with the old build. Reading one after an update may require
+the Mac password. Items already moved may
+require the Mac password until [stored again](#when-secrets-could-not-be-handed-over).
 
 ### If the update stops
 
-`make update` then removes `keytap.new` and leaves the installed build
-in place. What became of the secrets is said by `handover` itself, the only part
-that knows.
+After a cancellation or a handled error, `make update` removes `keytap.new`
+and leaves the installed build in place. If the sender crashes or returns
+an unknown status, both builds stay in place. Check the recovery copies and
+which items were transferred before retrying.
 
 | Situation | What to do |
 | --- | --- |
 | You denied the authentication | Nothing was changed. Run `make update` again |
 | The keychain is locked | Unlock it (it unlocks when you log in) and run `make update` again |
-| The new build could not store a secret | The tool says the hand-over was undone: every secret is back with the installed build. Fix the cause and run `make update` again |
-| The tool reports `recovered … as …` | Another item occupied the original name. Look for the reported `keytap-recovered-…` service under the original account in `keytap list`. The conflicting item was left untouched. |
-| The message names secrets that "could not be taken back" | Each of those is either still stored for the new build, which is gone, or not stored at all any more. `get` tells which. If it prints the value after asking for the Mac password, store it again as shown [below](#when-secrets-could-not-be-handed-over); otherwise store it again with `set` from wherever you keep it |
+| The tool reports `the hand-over was undone` | Every removed secret is back with the installed build. Fix the cause and run `make update` again |
+| The tool reports `could not restore …` | Unlock the Keychain if necessary. Use the reported `keytap-recovered-…` service and original account with `keytap get`. Check any conflicting item before choosing where to keep the value. |
+| The tool reports `could not remove recovery copy …` | Verify that the intended secret works. Then remove the extra copy by its exact service and account with `keytap delete`. |
 
 One case is different: the hand-over worked, but the last step, moving the new
 build into place with `sudo`, did not — after a mistyped password, say. The
 secrets then trust the new build, which is still `/usr/local/bin/keytap.new`,
 and every read asks for the Mac password. `make` says so and prints the command
-that finishes the update. Run it before running `make` again, which starts by
-removing that file:
+that finishes the update. The installer stops if it finds an existing
+`keytap.new`. Only use the following command after a confirmed successful
+transfer. After an interrupted transfer, check the recovery copies and
+both builds before deciding which build to keep.
 
 ```sh
 sudo mv -f /usr/local/bin/keytap.new /usr/local/bin/keytap
@@ -223,17 +246,20 @@ sudo mv -f /usr/local/bin/keytap.new /usr/local/bin/keytap
 
 The hand-over skips, and names, every secret the installed build is not trusted
 to read. Such a secret still works, but macOS asks for the Mac password on every
-read until it is stored again by the current build:
+read until it is stored again by the current build. Substitute the original
+service and account in this example.
 
 ```sh
-/usr/local/bin/keytap get <service> <account> \
-  | /usr/local/bin/keytap set <service> <account>
+service='example-service'
+account='example-account'
+( /usr/local/bin/keytap get --no-cache -- "$service" "$account" && printf '\r\n' ) \
+  | /usr/local/bin/keytap set -- "$service" "$account"
 ```
 
-This asks for Touch ID and the Mac password one last time; **Allow** is enough.
-`set` creates the item anew, so it then trusts the current build. If the read is
-refused, nothing is changed. One caveat: a secret that ends in a line break loses that
-one line break.
+This asks for Touch ID and the Mac password one last time. **Allow** is enough.
+`set` strips the extra CRLF from `printf`, preserving any line breaks in the
+secret itself. It creates the item anew, so it then trusts the current build.
+If the read is refused, nothing is changed.
 
 Answering **Always Allow** at the Keychain prompt is the built-in alternative;
 it keeps the old build on the item's trust list as well.
@@ -258,13 +284,11 @@ Never answer **Always Allow** for any other program
 
 ## Uninstalling
 
-`make uninstall` prints the secrets that remain, then removes the binary, the
-settings file and the zsh completion. Secrets stay in the Keychain, where they can be read with the Mac
-password in Keychain Access. To remove one:
-
-```sh
-security delete-generic-password -s <service> -a <account>
-```
+`make uninstall` lists the names that remain, then removes the binary, the
+settings file and the zsh completion. To remove one secret beforehand, run
+`keytap delete -- <service> <account>`. After uninstalling, open the login
+keychain in Keychain Access and check the service, account and kind
+(`keychain-touchid secret`) before deleting the item.
 
 ## Deleting every secret
 

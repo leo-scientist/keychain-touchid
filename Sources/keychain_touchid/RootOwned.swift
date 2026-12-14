@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Check each path component from a trusted directory down. See docs/settings.md#who-may-write-it.
 struct RootOwned {
@@ -68,6 +69,42 @@ struct RootOwned {
         }
 
         return nil
+    }
+
+    /// Used by the installer and by the sender, which can also be invoked on its own.
+    func verifyBuild(at path: String, allowMissing: Bool = false) throws(Failure) {
+        guard try openFile(at: path) != nil else {
+            if allowMissing {
+                return
+            }
+
+            throw Failure(message: "\(path) is missing")
+        }
+
+        guard access(path, X_OK) == 0 else {
+            throw Failure(message: "\(path) is not executable")
+        }
+
+        let url = URL(fileURLWithPath: path) as CFURL
+        let checks = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        var code: SecStaticCode?
+
+        guard SecStaticCodeCreateWithPath(url, [], &code) == errSecSuccess, let code,
+            SecStaticCodeCheckValidity(code, checks, nil) == errSecSuccess
+        else {
+            throw Failure(message: "\(path) has no valid signature")
+        }
+
+        let signing = SecCSFlags(rawValue: kSecCSSigningInformation)
+        var information: CFDictionary?
+
+        guard SecCodeCopySigningInformation(code, signing, &information) == errSecSuccess,
+            let attributes = information as? [String: Any],
+            let flags = attributes[kSecCodeInfoFlags as String] as? UInt32,
+            SecCodeSignatureFlags(rawValue: flags).contains(.runtime)
+        else {
+            throw Failure(message: "\(path) lacks the hardened runtime")
+        }
     }
 
     private func validate(_ handle: FileHandle, path: String, type: mode_t) throws(Failure) {

@@ -12,18 +12,24 @@ enum HandoverRecord {
     /// A name has at most `Arguments.maxNameLength` scalars of at most four bytes each.
     private static let maxNameBytes = 4 * Arguments.maxNameLength
     private static let lengthSize = MemoryLayout<UInt32>.size
-    private static let fieldCount = 3
+    private static let legacyFields = 3
+    private static let transferLength = 36
 
-    static let maxEncodedSize = fieldCount * lengthSize + 2 * maxNameBytes + SecretInput.maxPipedBytes
+    static let maxEncodedSize =
+        (legacyFields + 1) * lengthSize + 2 * maxNameBytes + SecretInput.maxPipedBytes
+        + transferLength
 
-    /// Service, account, secret: each a 4-byte big-endian length followed by that many bytes.
-    static func encode(_ secret: [UInt8], for item: ItemID) -> [UInt8] {
-        [Array(item.service.utf8), Array(item.account.utf8), secret].flatMap { field in
+    /// Older installations send only the first three length-prefixed fields.
+    static func encode(_ secret: [UInt8], for item: ItemID, transfer: UUID? = nil) -> [UInt8] {
+        let fields = [Array(item.service.utf8), Array(item.account.utf8), secret]
+        let tag = transfer.map { [Array($0.uuidString.utf8)] } ?? []
+
+        return (fields + tag).flatMap { field in
             withUnsafeBytes(of: UInt32(field.count).bigEndian) { Array($0) } + field
         }
     }
 
-    static func decode(_ bytes: [UInt8]) throws -> (item: ItemID, secret: [UInt8]) {
+    static func decode(_ bytes: [UInt8]) throws -> (item: ItemID, secret: [UInt8], transfer: UUID?) {
         let fields = try fields(of: bytes)
 
         guard let service = String(bytes: fields[0], encoding: .utf8),
@@ -42,14 +48,24 @@ enum HandoverRecord {
             throw HandoverError(message: "the handed-over names are not ones this tool stores")
         }
 
-        return (item, secret)
+        guard fields.count > legacyFields else {
+            return (item, secret, nil)
+        }
+
+        let tag = fields[legacyFields]
+
+        guard tag.count == transferLength, let transfer = UUID(uuidString: String(decoding: tag, as: UTF8.self)) else {
+            throw HandoverError(message: "the transfer identifier is malformed")
+        }
+
+        return (item, secret, transfer)
     }
 
     private static func fields(of bytes: [UInt8]) throws -> [ArraySlice<UInt8>] {
         var fields = [ArraySlice<UInt8>]()
         var rest = bytes[...]
 
-        while fields.count < fieldCount, rest.count >= lengthSize {
+        while fields.count <= legacyFields, rest.count >= lengthSize {
             let length = rest.prefix(lengthSize).reduce(0) { $0 << 8 | Int($1) }
             let body = rest.dropFirst(lengthSize)
 
@@ -61,7 +77,7 @@ enum HandoverRecord {
             rest = body.dropFirst(length)
         }
 
-        guard fields.count == fieldCount, rest.isEmpty else {
+        guard fields.count >= legacyFields, rest.isEmpty else {
             throw HandoverError(message: "the handed-over record is malformed")
         }
 
@@ -74,13 +90,27 @@ protocol Successor {
     /// Throws unless the successor is in place and can be changed by root only.
     func verify() throws
     /// Has the successor create the item, so that the Keychain trusts the successor, and only it, to read it.
-    func store(_ secret: [UInt8], as item: ItemID) throws
+    func store(_ secret: [UInt8], as item: ItemID, transfer: UUID) throws
 }
 
 /// Moves readable secrets while the Keychain still trusts this build. On failure it tries to restore
 /// the items it removed. See docs/installation.md#updating.
 struct Handover {
     private static let attempts = 3
+
+    private static func recoveryService(_ id: UUID) -> String {
+        "keytap-recovered-\(id.uuidString)"
+    }
+
+    private struct Transfer {
+        let item: ItemID
+        let secret: [UInt8]
+        let id = UUID()
+
+        var recovery: ItemID {
+            ItemID(service: recoveryService(id), account: item.account)
+        }
+    }
 
     /// Fails instead of asking the user, so a secret this build may not read is left alone, not prompted for.
     let store: any SecretStore
@@ -90,7 +120,18 @@ struct Handover {
     let output: Output
 
     func run() async throws {
-        let items = try store.list(service: nil)
+        let items = try store.snapshot(service: nil).compactMap { entry -> ItemID? in
+            // Moving a leftover copy as a normal secret would erase its original service.
+            guard let id = entry.generation, entry.id.service == Self.recoveryService(id),
+                entry.originalService?.isEmpty == false
+            else {
+                return entry.id
+            }
+
+            output.note("kept recovery copy \(DisplayText.described(entry.id)). Check its comment in Keychain Access.")
+
+            return nil
+        }
 
         guard !items.isEmpty else {
             output.note("no secrets to hand over")
@@ -119,10 +160,12 @@ struct Handover {
 
     /// - Returns: the items that were left as they are.
     private func handOver(_ items: [ItemID]) throws -> [ItemID] {
-        var handed = [(item: ItemID, secret: [UInt8])]()
+        var handed = [Transfer]()
         var left = [ItemID]()
 
         for item in items {
+            var pendingID: UUID?
+
             do {
                 guard let secret = try secretToHandOver(item) else {
                     left.append(item)
@@ -130,28 +173,30 @@ struct Handover {
                     continue
                 }
 
-                // A locked keychain still allows deletion but prevents recreation.
-                try requireUnlocked()
-                try store.delete(item)
-                // Only a successful deletion needs undoing, including when the successor fails next.
-                handed.append((item, secret))
-                try move(secret, as: item)
+                let transfer = try prepare(secret, for: item)
+                pendingID = transfer.id
+                handed.append(transfer)
+                try move(transfer)
             } catch {
-                throw failure(error, afterTakingBack: handed)
+                restore(handed, pendingID: pendingID)
+
+                throw error
             }
         }
+
+        handed.forEach(discardBackup)
 
         return left
     }
 
-    private func secretToHandOver(_ item: ItemID) throws -> [UInt8]? {
+    private func secretToHandOver(_ item: ItemID) throws -> StoredSecret? {
         // The marker can be put on any item by anyone; only names this tool accepts are passed on.
         guard (try? Arguments.item(service: item.service, account: item.account)) != nil else {
             return nil
         }
 
         do {
-            return try store.read(item)
+            return try store.readItem(item)
         } catch StoreError.accessDenied {
             // A locked keychain and a lack of trust give the same error.
             try requireUnlocked()
@@ -166,67 +211,82 @@ struct Handover {
         }
     }
 
-    private func move(_ secret: [UInt8], as item: ItemID) throws {
+    private func prepare(_ secret: StoredSecret, for item: ItemID) throws -> Transfer {
+        try requireUnlocked()
+        let transfer = Transfer(item: item, secret: secret.value)
+        try store.add(secret.value, as: transfer.recovery, transfer: transfer.id, originalService: item.service)
+
+        do {
+            // A locked keychain still allows deletion but prevents recreation.
+            try requireUnlocked()
+            try secret.remove()
+        } catch {
+            discardBackup(transfer)
+
+            throw error
+        }
+
+        return transfer
+    }
+
+    private func move(_ transfer: Transfer) throws {
         for attempt in 1...Self.attempts {
             do {
-                return try successor.store(secret, as: item)
-            } catch _ where attempt < Self.attempts {
+                return try successor.store(transfer.secret, as: transfer.item, transfer: transfer.id)
+            } catch let failure where attempt < Self.attempts {
                 try requireUnlocked()
-                try store.deleteIfPresent(item)
+
+                guard try store.state(of: transfer.item) == .absent else {
+                    throw failure
+                }
             }
         }
     }
 
-    /// Returns every secret in `handed` to this build, so that a stopped update leaves things as they were.
-    private func failure(_ error: any Error, afterTakingBack handed: [(item: ItemID, secret: [UInt8])]) -> any Error {
-        let stranded = handed.filter { !takeBack($0.secret, as: $0.item) }.map(\.item)
+    private func restore(_ handed: [Transfer], pendingID: UUID?) {
+        var restoredAll = true
 
-        guard !stranded.isEmpty else {
-            // Only this process knows what became of the secrets, so it says so itself.
-            if !handed.isEmpty {
-                output.note("the hand-over was undone; every secret is back with this build")
+        for transfer in handed {
+            do {
+                try requireUnlocked()
+
+                do {
+                    try store.delete(transfer.item, transfer: transfer.id)
+                } catch StoreError.notFound {
+                    // Only an unconfirmed receiver may have failed before creating its item.
+                    guard transfer.id == pendingID else {
+                        throw StoreError.changed
+                    }
+                }
+
+                try store.add(transfer.secret, as: transfer.item)
+                discardBackup(transfer)
+            } catch {
+                restoredAll = false
+                output.note(
+                    "could not restore \(DisplayText.described(transfer.item)): \(Failure(error).message); "
+                        + "recovery copy: \(DisplayText.described(transfer.recovery))")
             }
-
-            return error
         }
 
-        // `Failure` puts its prefix on a `HandoverError`, and will put it on the one returned here.
-        let reason = (error as? HandoverError)?.message ?? Failure(error).message
-
-        return HandoverError(
-            message: "\(reason); could not be taken back: "
-                + stranded.map(DisplayText.described).joined(separator: ", ")
-                + "; store them again with set")
+        if restoredAll && !handed.isEmpty {
+            output.note("the hand-over was undone; every secret is back with this build")
+        }
     }
 
-    /// Creates the item again under this build, in place of what the successor created.
-    private func takeBack(_ secret: [UInt8], as item: ItemID) -> Bool {
+    private func discardBackup(_ transfer: Transfer) {
         do {
-            try requireUnlocked()
-            try store.deleteIfPresent(item)
-            try store.add(secret, as: item)
-
-            return true
-        } catch StoreError.duplicateItem {
-            // A foreign item now owns the name. Keep both values and tell the user where to find ours.
-            let recovery = ItemID(service: "keytap-recovered-\(UUID().uuidString)", account: item.account)
-
-            guard (try? store.add(secret, as: recovery)) != nil else {
-                return false
-            }
-
-            output.note("recovered \(DisplayText.described(item)) as \(DisplayText.described(recovery))")
-
-            return true
+            try store.deleteIfPresent(transfer.recovery, transfer: transfer.id)
         } catch {
-            return false
+            output.note(
+                "could not remove recovery copy \(DisplayText.described(transfer.recovery)): \(Failure(error).message)")
         }
     }
 }
 
 /// The new build at the fixed place where `make update` puts it before replacing the installed one.
 struct InstalledSuccessor: Successor {
-    static let defaultPath = "/usr/local/bin/keytap.new"
+    static let defaultPath = InstallationLock.directory + "/keytap.new"
 
     let path: String
     let trust: RootOwned
@@ -237,21 +297,15 @@ struct InstalledSuccessor: Successor {
     }
 
     func verify() throws {
-        let file: FileHandle?
-
         do {
-            file = try trust.openFile(at: path)
+            try trust.verifyBuild(at: path)
         } catch {
             throw HandoverError(message: error.message)
         }
-
-        guard file != nil else {
-            throw HandoverError(message: "the new build \(path) is missing")
-        }
     }
 
-    func store(_ secret: [UInt8], as item: ItemID) throws {
-        guard try run(["receive"], input: HandoverRecord.encode(secret, for: item)) else {
+    func store(_ secret: [UInt8], as item: ItemID, transfer: UUID) throws {
+        guard try run(["receive"], input: HandoverRecord.encode(secret, for: item, transfer: transfer)) else {
             throw HandoverError(message: "the new build could not store \(DisplayText.described(item))")
         }
     }

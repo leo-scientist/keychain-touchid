@@ -9,7 +9,7 @@ private final class FakeSuccessor: Successor {
     /// How many more times storing an item fails before it works.
     var failuresLeft: [ItemID: Int] = [:]
     /// Runs just before every attempt, as a process racing the hand-over would.
-    var beforeStoring: (ItemID) -> Void = { _ in }
+    var beforeStoring: (ItemID) throws -> Void = { _ in }
     private(set) var attempts: [ItemID: Int] = [:]
     private let keychain: FakeStore
 
@@ -23,9 +23,9 @@ private final class FakeSuccessor: Successor {
         }
     }
 
-    func store(_ secret: [UInt8], as item: ItemID) throws {
+    func store(_ secret: [UInt8], as item: ItemID, transfer: UUID) throws {
         attempts[item, default: 0] += 1
-        beforeStoring(item)
+        try beforeStoring(item)
 
         if let left = failuresLeft[item], left > 0 {
             failuresLeft[item] = left - 1
@@ -33,12 +33,8 @@ private final class FakeSuccessor: Successor {
             throw HandoverError(message: "refused")
         }
 
-        guard keychain.state(of: item) == .absent else {
-            throw StoreError.duplicateItem
-        }
-
-        // What the successor creates is its own: the build that handed it over can no longer read it.
-        keychain.secrets[item] = secret
+        // The build that handed the item over can no longer read it.
+        try keychain.add(secret, as: item, transfer: transfer)
         keychain.unreadable.insert(item)
     }
 }
@@ -167,10 +163,10 @@ private final class FakeSuccessor: Successor {
         #expect(keychain.secrets == original)
     }
 
-    @Test func aLockDuringTransferIsNotReportedAsAnUntrustedItem() async {
-        successor.beforeStoring = { [keychain] _ in
-            keychain.locked = true
-            keychain.readError = .accessDenied
+    @Test func accessDeniedWhenTheKeychainLocksIsNotSkippedAsUntrusted() async {
+        keychain.readError = .accessDenied
+        keychain.afterReading = { [weak keychain] in
+            keychain?.locked = true
         }
 
         await #expect(throws: HandoverError.self) {
@@ -178,7 +174,45 @@ private final class FakeSuccessor: Successor {
         }
 
         #expect(keychain.secrets == original)
+        #expect(notes.lines.isEmpty)
+    }
+
+    @Test func aLockAfterDeletionLeavesARecoverableCopy() async throws {
+        keychain.secrets = [first: try #require(original[first])]
+        successor.beforeStoring = { [keychain] _ in
+            keychain.locked = true
+        }
+
+        await #expect(throws: HandoverError.self) {
+            try await handover.run()
+        }
+
+        keychain.locked = false
+        let recovery = try #require(keychain.secrets.keys.first { $0.service.hasPrefix("keytap-recovered-") })
+
+        #expect(try keychain.read(recovery) == original[first])
+        #expect(notes.lines.contains { $0.contains(recovery.service) })
         #expect(!notes.lines.contains { $0.hasPrefix("handed over") })
+    }
+
+    @Test func identicalReplacementAfterReadingIsLeftAlone() async throws {
+        let value = try #require(original[first])
+        keychain.afterReading = { [weak keychain, first] in
+            do {
+                try keychain?.replace(first, with: value)
+            } catch {
+                Issue.record(error)
+            }
+        }
+
+        await #expect(throws: StoreError.changed) {
+            try await handover.run()
+        }
+
+        keychain.afterReading = {}
+        #expect(try keychain.readItem(first).generation != nil)
+        #expect(keychain.secrets == original)
+        #expect(successor.attempts.isEmpty)
     }
 
     // MARK: secrets that stay
@@ -207,23 +241,23 @@ private final class FakeSuccessor: Successor {
 
     // MARK: an item planted during the hand-over
 
-    @Test func plantedItemIsRemovedAndNeverReceivesTheSecret() async throws {
-        var planted = false
+    @Test func markedConflictPreservesBothValuesAndStopsRetrying() async throws {
         successor.beforeStoring = { [keychain, second] item in
-            guard item == second, !planted else {
-                return
+            if item == second {
+                keychain.secrets[second] = bytes("new value")
             }
-
-            // Another process creates an item with the tool's marker the moment the real one is gone.
-            planted = true
-            keychain.secrets[second] = bytes("attacker's item")
-            keychain.unreadable.insert(second)
         }
 
-        try await handover.run()
+        await #expect(throws: StoreError.duplicateItem) {
+            try await handover.run()
+        }
 
-        #expect(successor.attempts[second] == 2)
-        #expect(keychain.secrets == original)
+        let recovery = try #require(keychain.secrets.keys.first { $0.service.hasPrefix("keytap-recovered-") })
+
+        #expect(successor.attempts[second] == 1)
+        #expect(keychain.secrets[first] == original[first])
+        #expect(keychain.secrets[second] == bytes("new value"))
+        #expect(keychain.secrets[recovery] == original[second])
     }
 
     @Test func foreignConflictPreservesBothItemsAndReportsTheRecoveryName() async throws {
@@ -249,24 +283,73 @@ private final class FakeSuccessor: Successor {
         #expect(notes.lines.first?.contains(recovered.service) == true)
     }
 
-    @Test func itemPlantedOnEveryAttemptStopsTheUpdateWithoutLosingAnything() async {
-        successor.beforeStoring = { [keychain, second] item in
-            if item == second {
-                keychain.secrets[second] = bytes("conflict")
+    @Test func rollbackDoesNotRecreateAnItemDeletedAfterSuccessfulTransfer() async throws {
+        successor.failuresLeft[second] = .max
+        successor.beforeStoring = { [keychain, first, second] item in
+            if item == second && keychain.unreadable.contains(first) {
+                try keychain.delete(first)
             }
         }
 
-        await #expect(throws: StoreError.duplicateItem) {
+        await #expect(throws: HandoverError(message: "refused")) {
             try await handover.run()
         }
 
-        #expect(successor.attempts[second] == 3)
-        #expect(keychain.secrets == original)
-        #expect(keychain.unreadable.isEmpty)
-        #expect(keychain.foreignItems.isEmpty)
+        #expect(try keychain.state(of: first) == .absent)
+        #expect(keychain.secrets[second] == original[second])
+        #expect(notes.lines.contains { $0.contains("aws") && $0.contains("changed") })
+        #expect(!notes.lines.contains { $0.contains("every secret is back") })
     }
 
-    // MARK: all or nothing
+    @Test func rollbackLeavesAConcurrentReplacementOfAnEarlierItemAlone() async throws {
+        successor.failuresLeft[second] = .max
+        successor.beforeStoring = { [keychain, first, second] item in
+            if item == second && keychain.unreadable.contains(first) {
+                try keychain.replace(first, with: bytes("new value"))
+            }
+        }
+
+        await #expect(throws: HandoverError(message: "refused")) {
+            try await handover.run()
+        }
+
+        let recovery = try #require(keychain.secrets.keys.first { $0.service.hasPrefix("keytap-recovered-") })
+
+        #expect(keychain.secrets[first] == bytes("new value"))
+        #expect(keychain.secrets[recovery] == original[first])
+        #expect(keychain.secrets[second] == original[second])
+    }
+
+    // MARK: rollback
+
+    @Test func failedBackupDoesNotRemoveTheOriginal() async {
+        keychain.beforeAdding = { [weak keychain] item in
+            keychain?.failingAdds.insert(item)
+        }
+
+        await #expect(throws: StoreError.unexpected(errSecIO)) {
+            try await handover.run()
+        }
+
+        #expect(keychain.secrets == original)
+        #expect(!keychain.calls.contains("delete"))
+        #expect(successor.attempts.isEmpty)
+    }
+
+    @Test func cleanupFailureReportsTheCopyWithoutUndoingASuccessfulTransfer() async throws {
+        keychain.beforeAdding = { [weak keychain, first] item in
+            if item.account == first.account && item.service.hasPrefix("keytap-recovered-") {
+                keychain?.failingDeletes.insert(item)
+            }
+        }
+
+        try await handover.run()
+        let recovery = try #require(keychain.failingDeletes.first)
+
+        #expect(keychain.unreadable == [first, second])
+        #expect(keychain.secrets[recovery] == original[first])
+        #expect(notes.lines.first?.contains(recovery.service) == true)
+    }
 
     @Test func failedDeletionRollsBackOnlyTheItemsAlreadyRemoved() async {
         keychain.failingDeletes = [second]
@@ -278,7 +361,7 @@ private final class FakeSuccessor: Successor {
 
         #expect(keychain.secrets == original)
         #expect(keychain.unreadable.isEmpty)
-        #expect(keychain.calls.filter { $0 == "add" }.count == 1)
+        #expect(successor.attempts == [first: 1])
     }
 
     @Test func failureOnALaterSecretTakesBackTheEarlierOnes() async {
@@ -318,19 +401,35 @@ private final class FakeSuccessor: Successor {
         #expect(keychain.unreadable == [first, second])
     }
 
-    @Test func secretThatCannotBeTakenBackIsNamedInTheError() async throws {
+    @Test func failedRestorationLeavesTheBackupReadableAndReportsItsName() async throws {
         successor.failuresLeft = [second: .max]
-        keychain.failingAdds = [first]
+        successor.beforeStoring = { [keychain, first, second] item in
+            if item == second {
+                keychain.failingAdds = [first]
+            }
+        }
 
         let error = try await #require(throws: HandoverError.self) {
             try await handover.run()
         }
 
-        #expect(error.message == "refused; could not be taken back: “aws” (ci); store them again with set")
-        // Taking it back removed what the successor had created, and then could not create it anew.
-        #expect(keychain.secrets[first] == nil)
+        let recovery = try #require(keychain.secrets.keys.first { $0.service.hasPrefix("keytap-recovered-") })
+
+        #expect(error.message.contains("refused"))
+        #expect(try keychain.read(recovery) == original[first])
         #expect(keychain.secrets[second] == bytes("token"))
-        #expect(notes.lines.isEmpty)
+        #expect(notes.lines.contains { $0.contains(recovery.service) })
+
+        keychain.failingAdds = []
+        successor.failuresLeft = [:]
+        successor.beforeStoring = { _ in }
+        notes.lines = []
+        try await handover.run()
+
+        #expect(successor.attempts[recovery] == nil)
+        #expect(try keychain.read(recovery) == original[first])
+        #expect(keychain.unreadable == [second])
+        #expect(notes.lines.contains { $0.contains(recovery.service) })
     }
 }
 
@@ -355,6 +454,15 @@ private final class FakeSuccessor: Successor {
         #expect(Array(decoded.item.account.utf8) == Array(name.utf8))
     }
 
+    @Test func invalidTransferTagOrExtraFieldIsRejected() {
+        let item = ItemID(service: "a", account: "b")
+        let legacy = HandoverRecord.encode(secret, for: item)
+        let current = HandoverRecord.encode(secret, for: item, transfer: UUID())
+
+        #expect(throws: HandoverError.self) { try HandoverRecord.decode(legacy + [0, 0, 0, 1, 0]) }
+        #expect(throws: HandoverError.self) { try HandoverRecord.decode(current + [0, 0, 0, 0]) }
+    }
+
     @Test func encodingIsThreeLengthPrefixedFields() {
         let encoded = HandoverRecord.encode([0x41], for: ItemID(service: "ab", account: "c"))
 
@@ -364,7 +472,7 @@ private final class FakeSuccessor: Successor {
     @Test func largestSecretAndLongestNamesFit() throws {
         let name = String(repeating: "\u{1F642}", count: Arguments.maxNameLength)
         let largest = [UInt8](repeating: 0x61, count: SecretInput.maxPipedBytes)
-        let encoded = HandoverRecord.encode(largest, for: ItemID(service: name, account: name))
+        let encoded = HandoverRecord.encode(largest, for: ItemID(service: name, account: name), transfer: UUID())
 
         #expect(encoded.count == HandoverRecord.maxEncodedSize)
         #expect(try HandoverRecord.decode(encoded).secret == largest)
@@ -436,10 +544,12 @@ private final class FakeSuccessor: Successor {
             cleanUp()
         }
 
-        try successor().store([0x00, 0xFF, 0x0D], as: item)
+        let transfer = UUID()
+        try successor().store([0x00, 0xFF, 0x0D], as: item, transfer: transfer)
 
         let received = try HandoverRecord.decode(try recorded("input"))
 
+        #expect(received.transfer == transfer)
         #expect(try recorded("arguments") == bytes("receive\n"))
         #expect(Array(received.item.service.utf8) == [0x63, 0x61, 0x66, 0xC3, 0xA9])
         #expect(Array(received.item.account.utf8) == [0xD0, 0xB9, 0xD1, 0x97])
@@ -454,7 +564,7 @@ private final class FakeSuccessor: Successor {
         let failing = try successor(script: "#!/bin/sh\ncat > /dev/null\nexit 1\n")
 
         #expect(throws: HandoverError.self) {
-            try failing.store(bytes("token"), as: item)
+            try failing.store(bytes("token"), as: item, transfer: UUID())
         }
     }
 
@@ -465,10 +575,14 @@ private final class FakeSuccessor: Successor {
 
         let notExecutable = try successor(permissions: 0o644)
 
-        try notExecutable.verify()
+        let error = try #require(throws: HandoverError.self) {
+            try notExecutable.verify()
+        }
+
+        #expect(error.message.contains("executable"))
 
         #expect(throws: HandoverError.self) {
-            try notExecutable.store(bytes("token"), as: item)
+            try notExecutable.store(bytes("token"), as: item, transfer: UUID())
         }
     }
 
@@ -481,16 +595,47 @@ private final class FakeSuccessor: Successor {
         let largest = [UInt8](repeating: 0x61, count: SecretInput.maxPipedBytes)
 
         #expect(throws: HandoverError.self) {
-            try impatient.store(largest, as: item)
+            try impatient.store(largest, as: item, transfer: UUID())
         }
     }
 
-    @Test func acceptsASuccessorOnlyItsOwnerCanChange() throws {
+    @Test func rejectsAnUnsignedExecutable() throws {
         defer {
             cleanUp()
         }
 
-        try successor().verify()
+        let unsigned = try successor()
+        let error = try #require(throws: HandoverError.self) {
+            try unsigned.verify()
+        }
+
+        #expect(error.message.contains("signature"))
+    }
+
+    @Test(arguments: [true, false])
+    func requiresHardenedRuntimeOnASignedExecutable(hardened: Bool) throws {
+        defer { cleanUp() }
+
+        let path = directory.appendingPathComponent("successor").path
+        try FileManager.default.copyItem(atPath: "/usr/bin/true", toPath: path)
+        let signer = Process()
+        signer.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        let options = hardened ? ["--options", "runtime"] : []
+        signer.arguments = ["--force", "--sign", "-"] + options + [path]
+        try signer.run()
+        signer.waitUntilExit()
+        try #require(signer.terminationStatus == 0)
+        let signed = InstalledSuccessor(path: path, trust: .temporary())
+
+        if hardened {
+            try signed.verify()
+        } else {
+            let error = try #require(throws: HandoverError.self) {
+                try signed.verify()
+            }
+
+            #expect(error.message.contains("hardened runtime"))
+        }
     }
 
     @Test func rejectsASuccessorOthersCanWrite() throws {
@@ -500,9 +645,11 @@ private final class FakeSuccessor: Successor {
 
         let writable = try successor(permissions: 0o777)
 
-        #expect(throws: HandoverError.self) {
+        let error = try #require(throws: HandoverError.self) {
             try writable.verify()
         }
+
+        #expect(error.message.hasPrefix("\(writable.path) must be owned"))
     }
 
     @Test func rejectsASuccessorOwnedBySomeoneElse() throws {
@@ -512,9 +659,12 @@ private final class FakeSuccessor: Successor {
 
         let path = try successor().path
 
-        #expect(throws: HandoverError.self) {
-            try InstalledSuccessor(path: path, trust: .temporary(owner: getuid() + 1)).verify()
+        let trust = RootOwned(root: directory.path, owner: getuid() + 1)
+        let error = try #require(throws: HandoverError.self) {
+            try InstalledSuccessor(path: path, trust: trust).verify()
         }
+
+        #expect(error.message.hasPrefix("\(path) must be owned"))
     }
 
     @Test func rejectsADirectoryOthersCanWrite() throws {
@@ -525,9 +675,11 @@ private final class FakeSuccessor: Successor {
         let present = try successor()
         try FileManager.default.setAttributes([.posixPermissions: 0o777], ofItemAtPath: directory.path)
 
-        #expect(throws: HandoverError.self) {
+        let error = try #require(throws: HandoverError.self) {
             try present.verify()
         }
+
+        #expect(error.message.hasPrefix("\(directory.path) must be owned"))
     }
 
     @Test func rejectsASymbolicLinkAndAMissingSuccessor() throws {
@@ -539,9 +691,11 @@ private final class FakeSuccessor: Successor {
         let link = directory.appendingPathComponent("link").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: target)
 
-        #expect(throws: HandoverError.self) {
+        let error = try #require(throws: HandoverError.self) {
             try InstalledSuccessor(path: link, trust: .temporary()).verify()
         }
+
+        #expect(error.message.hasPrefix("cannot open \(link)"))
 
         #expect(throws: HandoverError.self) {
             try InstalledSuccessor(path: directory.appendingPathComponent("absent").path, trust: .temporary())

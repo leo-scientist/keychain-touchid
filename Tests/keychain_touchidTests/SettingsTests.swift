@@ -106,9 +106,12 @@ import Testing
             try? FileManager.default.removeItem(atPath: path)
         }
 
-        #expect(throws: SettingsError.self) {
-            try Settings.load(from: path, trust: .temporary(owner: getuid() + 1))
+        let trust = RootOwned(root: (path as NSString).deletingLastPathComponent, owner: getuid() + 1)
+        let error = try #require(throws: SettingsError.self) {
+            try Settings.load(from: path, trust: trust)
         }
+
+        #expect(error.message.hasPrefix("\(path) must be owned"))
     }
 
     @Test func refusesAFileOthersCanWrite() throws {

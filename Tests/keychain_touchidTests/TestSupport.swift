@@ -53,6 +53,19 @@ final class TemporaryKeychain {
         try addItem(item, extra: [:])
     }
 
+    func addSecret(_ item: ItemID, value: String, generation: UUID?) throws {
+        if let generation {
+            return try store().add(bytes(value), as: item, transfer: generation)
+        }
+
+        // Legacy records have the marker but no UUID.
+        try addItem(
+            item,
+            extra: [
+                kSecAttrDescription as String: KeychainStore.secretMarker, kSecValueData as String: Data(value.utf8),
+            ])
+    }
+
     /// An item with the marker that no program is trusted to read, as one stored by another build looks to this
     /// one: reading it would take the Mac password.
     func addUntrustedItem(_ item: ItemID) throws {
@@ -85,11 +98,21 @@ final class TemporaryKeychain {
     }
 }
 
+extension SecretStore {
+    func replace(_ item: ItemID, with secret: [UInt8]) throws {
+        try replace(capture(item), with: secret)
+    }
+}
+
 final class FakeStore: SecretStore {
     var secrets: [ItemID: [UInt8]] = [:]
+    private var transfers: [ItemID: UUID] = [:]
+    private var originalServices: [ItemID: String] = [:]
     var foreignItems: Set<ItemID> = []
+    var stateError: StoreError?
     var readError: StoreError?
     var afterReading: () -> Void = {}
+    var afterPresenceCheck: () -> Void = {}
     /// Items the Keychain would not let this build read.
     var unreadable: Set<ItemID> = []
     /// Items that cannot be created, whatever the reason.
@@ -101,7 +124,11 @@ final class FakeStore: SecretStore {
     var locked = false
     private(set) var calls: [String] = []
 
-    func state(of item: ItemID) -> ItemState {
+    func state(of item: ItemID) throws -> ItemState {
+        if let stateError {
+            throw stateError
+        }
+
         if secrets[item] != nil {
             return .own
         }
@@ -109,8 +136,10 @@ final class FakeStore: SecretStore {
         return foreignItems.contains(item) ? .foreign : .absent
     }
 
-    func read(_ item: ItemID) throws -> [UInt8] {
+    func readItem(_ item: ItemID) throws -> StoredSecret {
         calls.append("read")
+
+        defer { afterReading() }
 
         if let readError {
             throw readError
@@ -124,28 +153,36 @@ final class FakeStore: SecretStore {
             throw StoreError.notFound
         }
 
-        afterReading()
-
-        return secret
+        return try StoredSecret(value: secret, generation: transfers[item], remove: capture(item).remove)
     }
 
-    func add(_ secret: [UInt8], as item: ItemID) throws {
+    func add(_ secret: [UInt8], as item: ItemID, transfer: UUID?, originalService: String?) throws {
         calls.append("add")
         beforeAdding(item)
+
+        guard !locked else {
+            throw StoreError.locked
+        }
 
         guard !failingAdds.contains(item) else {
             throw StoreError.unexpected(errSecIO)
         }
 
-        guard state(of: item) == .absent else {
+        guard try state(of: item) == .absent else {
             throw StoreError.duplicateItem
         }
 
         secrets[item] = secret
+        transfers[item] = transfer ?? UUID()
+        originalServices[item] = originalService
     }
 
-    func delete(_ item: ItemID) throws {
+    func delete(_ item: ItemID, transfer: UUID?) throws {
         calls.append("delete")
+
+        guard transfer == nil || transfers[item] == transfer else {
+            throw StoreError.notFound
+        }
 
         guard !failingDeletes.contains(item) else {
             throw StoreError.unexpected(errSecIO)
@@ -156,24 +193,113 @@ final class FakeStore: SecretStore {
         }
 
         unreadable.remove(item)
+        transfers[item] = nil
+        originalServices[item] = nil
     }
 
     func isLocked() -> Bool {
         locked
     }
 
-    func list(service: String?) -> [ItemID] {
+    func capture(_ item: ItemID) throws -> ListedItem {
+        guard secrets[item] != nil else {
+            throw StoreError.changed
+        }
+
+        let generation = transfers[item]
+
+        let requirePresent = { [self] in
+            guard secrets[item] != nil, generation == transfers[item] else {
+                throw StoreError.changed
+            }
+
+            afterPresenceCheck()
+        }
+
+        return ListedItem(
+            id: item, generation: generation, originalService: originalServices[item], requirePresent: requirePresent
+        ) { [self] in
+            try requirePresent()
+            try delete(item)
+        }
+    }
+
+    func snapshot(service: String?) throws -> [ListedItem] {
         calls.append("list")
 
-        return secrets.keys
+        return try secrets.keys
             .filter { service == nil || $0.service == service }
             .sorted { ($0.service, $0.account) < ($1.service, $1.account) }
+            .map(capture)
+    }
+}
+
+/// Real command flows over fake collaborators, recording what reaches the user.
+final class CommandHarness {
+    static let item = ItemID(service: "op-token", account: "sam")
+    static let session = SessionScope(sessionID: 100, leaderStartedAt: 1_000, terminal: 7)
+
+    let store = FakeStore()
+    let records = FakeStore()
+    let authenticator = FakeAuthenticator()
+    var typedSecret = bytes("typed")
+    var clock = Date(timeIntervalSince1970: 1_000_000)
+    var writeDelay: TimeInterval = 0
+    var writeError: CocoaError?
+    var whileWriting: () throws -> Void = {}
+    var confirmPurge: () -> Bool = { false }
+    private(set) var written: [[UInt8]] = []
+    private(set) var notes: [String] = []
+    private(set) var secretRequests = 0
+    private(set) var handovers = 0
+    var record: [UInt8] = []
+    var inputError: InputError?
+    /// Runs while the secret is being entered, which is after the item's state was looked at.
+    var whileEnteringSecret: () throws -> Void = {}
+
+    func commands(
+        window: Int = 0, session: SessionScope? = CommandHarness.session, isTerminal: Bool = false,
+        keychain: (any SecretStore)? = nil
+    ) -> Commands {
+        Commands(
+            store: keychain ?? store,
+            authenticator: authenticator,
+            requester: Requester(name: "zsh", origin: .application("Terminal")),
+            readSecret: { [self] _ in
+                secretRequests += 1
+                try whileEnteringSecret()
+
+                if let inputError {
+                    throw inputError
+                }
+
+                return typedSecret
+            },
+            cache: AuthCache(
+                records: records, window: window, policy: .any, session: session, now: { [self] in clock }),
+            handover: { [self] in handovers += 1 },
+            readRecord: { [self] in record },
+            confirmPurge: confirmPurge,
+            output: Output(
+                write: { [self] in
+                    if let writeError {
+                        throw writeError
+                    }
+
+                    try whileWriting()
+                    clock += writeDelay
+                    written.append($0)
+                },
+                note: { [self] in notes.append($0) },
+                isTerminal: isTerminal
+            )
+        )
     }
 }
 
 final class FakeAuthenticator: Authenticator {
     var error: AuthenticationError?
-    var onConfirmation: () -> Void = {}
+    var onConfirmation: () throws -> Void = {}
     private(set) var reasons: [String] = []
 
     func authenticate(reason: String) async throws {
@@ -183,7 +309,7 @@ final class FakeAuthenticator: Authenticator {
             throw error
         }
 
-        onConfirmation()
+        try onConfirmation()
     }
 }
 

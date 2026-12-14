@@ -37,6 +37,7 @@
 | Source file | Responsibility | Document |
 | --- | --- | --- |
 | `Main.swift` | Entry point: wires the parts together, turns an error into a message and an exit code | [commands.md](commands.md#a-run-from-start-to-end) |
+| `InstallationLock.swift` | Keep ordinary writes out of an update | [installation.md](installation.md#updating) |
 | `Arguments.swift` | Parses the command line, validates names | [commands.md](commands.md#arguments) |
 | `Commands.swift` | The flow of `get`, `set`, `delete`, `list`, `purge`, `receive` | [commands.md](commands.md) |
 | `SecretInput.swift` | Reads a secret from a pipe or a hidden prompt | [commands.md](commands.md#entering-a-secret) |
@@ -49,6 +50,7 @@
 | `SessionScope.swift` | Which terminal session a process belongs to | [reuse-window.md](reuse-window.md#session-scope) |
 | `Settings.swift` | Loads and checks the settings file | [settings.md](settings.md) |
 | `Handover.swift` | Moves the secrets to the build that replaces this one | [installation.md](installation.md#updating) |
-| `RootOwned.swift` | Whether a file can be changed by root only | [settings.md](settings.md#who-may-write-it) |
+| `RootOwned.swift` | Path permissions, ACLs, build signatures and hardened runtime | [settings.md](settings.md#who-may-write-it), [installation.md](installation.md#updating) |
 | `Makefile` | Build, test, coverage, lint, smoke, sign, install, stage, verify, uninstall | [installation.md](installation.md), [development.md](development.md#building-and-testing) |
+| `scripts/check-paths.sh` | Check paths, settings, signatures and hardened runtime before hand-over and during verification | [installation.md](installation.md#updating) |
 | `completions/_keytap` | zsh completion | [installation.md](installation.md#shell-completion) |

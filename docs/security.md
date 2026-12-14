@@ -108,7 +108,7 @@ ways around the chain found so far. What lies outside the claim is listed under
 | Weakness | Counter |
 | --- | --- |
 | Improper input validation (CWE-20) | Names are checked against strict rules ([commands.md](commands.md#names)); a secret has a length limit ([commands.md](commands.md#entering-a-secret)) |
-| Output that misleads the user (CWE-451) | Text shown in the dialog or terminal is sanitized ([authentication.md](authentication.md#text-safe-to-display)) |
+| Output that misleads the user (CWE-451) | Names are [sanitized](authentication.md#text-safe-to-display). `get` refuses to [display unsafe bytes on a terminal](commands.md#output) |
 | Untrusted search path (CWE-426) | Fixed absolute paths for the login keychain, the settings file and the successor; no use of `PATH`, `$HOME` or the search list |
 | Time-of-check to time-of-use race (CWE-367) | A secret is written only by creating an item, never into an existing one ([keychain.md](keychain.md#writing-a-secret)) |
 | Insecure permissions on configuration (CWE-732) | Checks cover the settings file, the successor and their ancestors, including extended ACLs |
