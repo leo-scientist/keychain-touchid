@@ -141,30 +141,31 @@ import Testing
         }
     }
 
-    @Test func rejectsAFIFOWithoutWaitingForAWriter() throws {
+    @Test func opensSettingsWithoutBlocking() throws {
+        let path = try writeSettings("", permissions: 0o600)
+
+        defer { try? FileManager.default.removeItem(atPath: path) }
+
+        let file = try #require(try RootOwned.temporary().openFile(at: path))
+        let flags = fcntl(file.fileDescriptor, F_GETFL)
+        try #require(flags != -1)
+        #expect(flags & O_NONBLOCK != 0)
+    }
+
+    @Test func rejectsAFIFO() throws {
         let path = temporaryPath()
         try #require(mkfifo(path, 0o600) == 0)
 
         defer { try? FileManager.default.removeItem(atPath: path) }
 
-        let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
-            #expect(throws: SettingsError.self) {
-                try Settings.load(from: path, trust: .temporary())
-            }
+        // Keep both ends open so a missing O_NONBLOCK cannot hang the suite.
+        let peer = open(path, O_RDWR | O_NONBLOCK)
+        try #require(peer >= 0)
 
-            finished.signal()
-        }
+        defer { close(peer) }
 
-        if finished.wait(timeout: .now() + 2) == .timedOut {
-            // Let a blocking open finish even if the nonblocking flag regresses.
-            let writer = open(path, O_WRONLY | O_NONBLOCK)
-
-            if writer >= 0 {
-                close(writer)
-            }
-
-            Issue.record("opening the settings FIFO blocked")
+        #expect(throws: SettingsError(message: "\(path) is not a regular file")) {
+            try Settings.load(from: path, trust: .temporary())
         }
     }
 
