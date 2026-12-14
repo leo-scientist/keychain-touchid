@@ -5,8 +5,18 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+**Upgrading from 0.2.1.** Avoid `set`, `delete` and `make purge` while
+`make update` runs. The installed build sends the secrets. Version `0.2.1`
+does not create recovery copies or lock out concurrent writes. These
+protections apply when updating **from** `0.3.0` or later. See the
+[update guide](docs/installation.md#updating).
+
 ### Added
 
+- `keytap purge` lists the stored secrets by name and asks you to type
+  `delete` before removing them. `make purge` now runs this command.
 - Recipes for reading a secret from Proton Pass with a token stored by keytap, and for one command that every
   project calls in place of a password manager.
 - A diagram at the top of the README of what keytap guards against and how a read goes.
@@ -19,8 +29,6 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - A broken stderr pipe no longer overrides the command's exit code.
 - Reads, cache writes and deletion check the item's marker, names and
   generation again in case another process edited them in place.
-- `get` rejects an approval for a different generation before reading the
-  replacement's value from the Keychain.
 - The manual recovery example preserves trailing line breaks and handles
   service and account names that start with a dash.
 - `set` preserves other writers' changes during input and after removal.
@@ -31,8 +39,8 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
   A retry reports these copies and leaves them intact.
 - Rollback respects concurrent deletion of a confirmed item. `purge` skips
   items replaced during confirmation.
-- `set` and cache writes leave unmarked Keychain items alone. Hand-over keeps
-  a recovery copy in the Keychain before deleting the original by reference.
+- `set` and cache writes leave unmarked Keychain items alone. The new sender
+  makes a recovery copy in the Keychain before deleting the original by reference.
   Rollback preserves concurrent replacements and reports any remaining copies.
 - A Keychain lock during confirmation or transfer stops the update.
 - Commands find older Unicode spellings and report ambiguous names. `make purge`
@@ -47,9 +55,10 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 ### Security
 
 - Both builds must have valid signatures and hardened runtime before transfer.
-  The sender checks the successor even when called directly.
-- `get` checks the original Keychain reference before printing a secret,
-  even when a replacement has the same UUID.
+  The new sender checks the successor even when called directly.
+- `get` rejects an approval for a different generation before reading the
+  replacement's value. It checks the original Keychain reference before
+  printing a secret, even when a replacement has the same UUID.
   A delayed write to stdout cannot approve a replacement with the same value.
 - A delayed `get` no longer leaves a cache record after `delete` or `purge`
   removes the secret. Overlapping cache writes recheck the confirmation
@@ -57,8 +66,9 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 - Remembered approvals carry their original duration and policy. Time spent
   reading the Keychain or writing the secret counts against that duration,
   including fractions of a second. Expiry is checked after the final Keychain operation.
-  A successful `set` clears the old approval.
-- `get` refuses unsafe terminal output and preserves exact bytes in pipes and files.
+  A successful `set` invalidates the old approval even if cache cleanup fails.
+- `get` rejects invalid UTF-8, control and formatting characters and line
+  separators on a terminal. Redirect output to a pipe or file for the exact bytes.
 - Settings, successor and installation checks cover ancestor directories and
   macOS ACLs that grant modification rights.
 
@@ -125,7 +135,8 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 First release. What it does is described in the [README](README.md).
 
-[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...HEAD
+[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...0.3.0
 [0.2.1]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...0.2.1
 [0.2.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/leo-scientist/keychain-touchid/releases/tag/0.1.0

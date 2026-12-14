@@ -4,7 +4,7 @@ import Foundation
 struct KeychainTouchID {
     static let programName = "keytap"
     /// Matches the latest release in CHANGELOG.md and its git tag.
-    static let version = "0.2.1"
+    static let version = "0.3.0"
 
     static func main() async {
         // A closed diagnostic pipe must not replace the command's exit code with SIGPIPE.
