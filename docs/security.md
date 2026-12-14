@@ -31,10 +31,10 @@ Further measures:
 | --- | --- |
 | An update hands every secret to another program | `handover` gives them only to the build at one fixed path that root installed, after an authentication that says so ([installation.md](installation.md#why-this-is-safe)) |
 | A secret stored earlier by another program stays readable by it | Foreign items are never touched ([keychain.md](keychain.md#own-foreign-absent)) |
-| Another process puts an item of its own under a secret's name, so that the next value is written into it | A secret is only ever written by creating the item, which only its creator can read; an item in the way is removed ([keychain.md](keychain.md#writing-a-secret)) |
+| Another process puts an item of its own under a secret's name, so that the next value is written into it | The tool writes a secret only by creating a new item. It can remove a conflicting item only if it carries the secret marker ([keychain.md](keychain.md#writing-a-secret)) |
 | The place where secrets are created is pointed at a keychain another process controls | Every operation names the login keychain by its path; the default keychain, the search list and `$HOME` play no part ([keychain.md](keychain.md#which-keychain)) |
 | A program named `keytap` earlier in `PATH` stands in | Use the full path in scripts; such a program cannot read the item silently anyway |
-| A remembered authentication is forged or used from elsewhere | The record holds the hash of the secret and is tied to the terminal session ([reuse-window.md](reuse-window.md)) |
+| A remembered authentication is forged or used from elsewhere | The record holds the hash of the secret and is tied to the terminal session, duration and policy ([reuse-window.md](reuse-window.md)) |
 
 ## What it does not do
 
@@ -108,10 +108,10 @@ ways around the chain found so far. What lies outside the claim is listed under
 | Weakness | Counter |
 | --- | --- |
 | Improper input validation (CWE-20) | Names are checked against strict rules ([commands.md](commands.md#names)); a secret has a length limit ([commands.md](commands.md#entering-a-secret)) |
-| Output that misleads the user (CWE-451) | Text shown in the dialog or terminal is sanitized ([authentication.md](authentication.md#text-safe-to-display)) |
+| Output that misleads the user (CWE-451) | Names are [sanitized](authentication.md#text-safe-to-display). `get` refuses to [display unsafe bytes on a terminal](commands.md#output) |
 | Untrusted search path (CWE-426) | Fixed absolute paths for the login keychain, the settings file and the successor; no use of `PATH`, `$HOME` or the search list |
 | Time-of-check to time-of-use race (CWE-367) | A secret is written only by creating an item, never into an existing one ([keychain.md](keychain.md#writing-a-secret)) |
-| Insecure permissions on configuration (CWE-732) | The settings file, the successor and the directory each is in are used only when root alone can change them |
+| Insecure permissions on configuration (CWE-732) | Checks cover the settings file, the successor and their ancestors, including extended ACLs |
 | Code injection into the process (CWE-94) | Hardened runtime: no injected libraries, no debugger |
 | Use of weak cryptography (CWE-327) | No cryptography of its own: the Keychain encrypts, SHA-256 from CryptoKit fingerprints a secret for the reuse window |
 

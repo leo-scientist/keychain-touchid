@@ -54,10 +54,12 @@ A remembered authentication is a Keychain item of its own
 | Marker | `keychain-touchid cache` |
 | Service | `keychain-touchid-cache:` followed by the secret's service |
 | Account | The secret's account |
-| Password | A small JSON document: creation time, session scope, SHA-256 of the secret |
+| Password | A JSON document with the approval time, duration, policy, session scope, item generation and SHA-256 of the secret |
 
-There is one record per secret; a new authentication replaces it. Because the
-prefix is reserved, a secret's own service may not start with it.
+There is one record per secret. A delayed read keeps any newer valid
+confirmation for the same version of the secret, even from a different
+terminal. Only that terminal can reuse its approval. Because the prefix is
+reserved, a secret's own service may not start with it.
 
 ## When a record is valid
 
@@ -67,30 +69,47 @@ All of the following must hold; otherwise the tool authenticates as usual.
    not given.
 2. The record can be read without the Keychain asking the user. A record left by
    another build of the tool cannot, and counts as no record.
-3. The record decodes.
+3. The record decodes and both its duration and its policy match the current
+   settings. Older records without these fields require a new confirmation.
 4. Its session scope equals the caller's.
-5. Its creation time lies between `now − cache_seconds` and `now`. A time in the
-   future is rejected. The time is compared, never used in arithmetic, since it
-   is whatever was written to the item.
-6. Its hash equals the SHA-256 of the secret as it is now. The comparison takes
+5. Its creation time lies between `now − cache_seconds` and `now`, including
+   fractions of a second. This is checked again after the Keychain read
+   and the final check of the original reference and its attributes.
+   Only the age in the message to the user is rounded down.
+6. Its generation matches the UUID in the item's metadata before the read
+   and the UUID returned with the secret. An older item
+   without a UUID only matches a record without one. A new `set` always
+   gets a new UUID, so a delayed `get` finishing after `set` cannot approve
+   the replacement, even when both values are identical.
+7. Its hash equals the SHA-256 of the secret as it is now. The comparison takes
    the same time whatever the difference, because a record's hash is as good as
    an authentication to whoever could guess it.
 
-Point 6 means the tool reads the secret before it knows whether the record is
-valid. The secret stays in the tool's memory and is printed only if the check
-passes.
+Checking the hash requires reading the secret. The tool skips this read if
+the metadata already rules out reuse. It prints the secret only after all
+checks pass or the user authenticates again.
 
 ## Lifecycle
 
-- **Written** after a successful authentication, as delete followed by add. An
-  update would keep the trust list of the build that created the record, and a
-  later build could not read it.
+- **Written** after successful output using the time of confirmation.
+  A replacement during the prompt stops the read before output or caching.
+  Time spent reading or printing the secret counts towards the window. An
+  approval that already expired is discarded. Only the previous marked
+  record is removed by reference. A conflicting unmarked item stays in place.
+  If another writer creates or replaces the record in between, the tool
+  checks it again and compares confirmation times. After three conflicting
+  attempts the command warns and leaves the other record in place.
+  The original item must still have the same names, marker and generation
+  before and after the cache write. If this check fails after the write,
+  the tool uses the write's own UUID to
+  remove that record while preserving any newer approval.
 - **Not refreshed by a reuse.** The window counts from the authentication, not
   from the last read, so it cannot be kept open by reading repeatedly.
-- **Invalidated** by time, by any change of the secret, and by `delete`, which
-  removes the record.
-- **`--no-cache`** skips the lookup. After the authentication the record is
-  written as usual.
+- **Invalidated** by time, a different generation or a different secret hash.
+  `set` and `delete` also try to remove the record. Even if removal fails,
+  setting an earlier value again creates a fresh generation.
+- **`--no-cache`** always asks for authentication. Afterwards the same rules
+  for saving an approval apply.
 - **Failures are soft.** Anything wrong while reading a record means
   "authenticate". Failing to write or remove one is a warning on stderr; the
   exit code is unaffected.

@@ -8,6 +8,7 @@ SUCCESSOR   := $(INSTALLED).new
 CONFIG_DIR  := /usr/local/etc
 CONFIG      := $(CONFIG_DIR)/$(BINARY).conf
 CONFIG_SAMPLE := $(BINARY).conf.sample
+CHECK_PATHS := /bin/sh scripts/check-paths.sh "$(CONFIG)"
 COMPLETION_DIR := /usr/local/share/zsh/site-functions
 COMPLETION  := $(COMPLETION_DIR)/_$(BINARY)
 FORMAT_PATHS := Package.swift Sources Tests
@@ -72,6 +73,10 @@ format:
 
 # Usage errors are caught before the settings file is read, so none of these needs an installation.
 smoke: build
+	@zsh -f Tests/completion.zsh
+	@zsh -fc '"$$1" frobnicate 2>&1 | :; (( pipestatus[1] == 2 ))' _ "$(BUILT)" \
+		&& echo "ok    usage exit code with a broken stderr pipe" \
+		|| { echo "FAIL  usage exit code with a broken stderr pipe"; exit 1; }
 	@failed=0; \
 	expect() { want=$$1; shift; "$(BUILT)" "$$@" >/dev/null 2>&1; got=$$?; \
 		if [ $$got -eq $$want ]; then echo "ok    $(BINARY) $$* -> $$want"; \
@@ -107,31 +112,43 @@ not-root:
 # With DESTDIR set, the files are only staged under it for a package; see docs/installation.md#staging-for-a-package.
 install: $(if $(DESTDIR),,not-root) sign
 ifdef DESTDIR
-	install -d $(DESTDIR)$(INSTALL_DIR) $(DESTDIR)$(CONFIG_DIR) $(DESTDIR)$(COMPLETION_DIR)
-	install -m 755 $(BUILT) $(DESTDIR)$(INSTALLED)
-	install -m 644 $(CONFIG_SAMPLE) $(DESTDIR)$(CONFIG_DIR)/$(CONFIG_SAMPLE)
-	install -m 644 completions/_$(BINARY) $(DESTDIR)$(COMPLETION)
-	@echo "Staged under $(DESTDIR); nothing was installed on this Mac."
+	install -d "$${DESTDIR:?}$(INSTALL_DIR)" "$$DESTDIR$(CONFIG_DIR)" "$$DESTDIR$(COMPLETION_DIR)"
+	install -m 755 $(BUILT) "$${DESTDIR:?}$(INSTALLED)"
+	install -m 644 $(CONFIG_SAMPLE) "$${DESTDIR:?}$(CONFIG_DIR)/$(CONFIG_SAMPLE)"
+	install -m 644 completions/_$(BINARY) "$${DESTDIR:?}$(COMPLETION)"
+	@echo "Staged under $$DESTDIR; nothing was installed on this Mac."
 else
-	@for directory in $(INSTALL_DIR) $(CONFIG_DIR) $(COMPLETION_DIR); do \
+	@$(CHECK_PATHS) --allow-missing "$(INSTALLED)"
+	@set -e; for directory in $(INSTALL_DIR) $(CONFIG_DIR) $(COMPLETION_DIR); do \
 		if [ ! -d $$directory ]; then \
 			echo "sudo install -d -o root -g wheel -m 755 $$directory"; \
 			sudo install -d -o root -g wheel -m 755 $$directory; \
 		fi; \
 	done
-	@if [ -e $(SUCCESSOR) ]; then \
-		echo "sudo rm -f $(SUCCESSOR)"; \
-		sudo rm -f $(SUCCESSOR); \
-	fi
-	@if [ ! -e $(INSTALLED) ] || cmp -s $(BUILT) $(INSTALLED); then \
+	@set -e; exec 9<"$(INSTALL_DIR)"; \
+	/usr/bin/lockf -t 0 9 || { echo "Another keytap installation is in progress."; exit 1; }; \
+	if [ -e $(SUCCESSOR) ] || [ -L $(SUCCESSOR) ]; then \
+		echo "An unfinished update left $(SUCCESSOR). Check docs/installation.md before continuing."; \
+		exit 1; \
+	fi; \
+	if [ ! -e $(INSTALLED) ]; then \
 		echo "sudo install -o root -g wheel -m 755 $(BUILT) $(INSTALLED)"; \
 		sudo install -o root -g wheel -m 755 $(BUILT) $(INSTALLED); \
-	else \
+	elif ! cmp -s $(BUILT) $(INSTALLED); then \
 		echo "sudo install -o root -g wheel -m 755 $(BUILT) $(SUCCESSOR)"; \
 		sudo install -o root -g wheel -m 755 $(BUILT) $(SUCCESSOR) || exit 1; \
+		if ! $(CHECK_PATHS) "$(INSTALLED)" "$(SUCCESSOR)"; then \
+			sudo rm -f $(SUCCESSOR); \
+			exit 1; \
+		fi; \
 		echo "The installed build hands its secrets over to the new one; confirm with Touch ID."; \
 		trap '' INT TERM HUP; \
-		if ! $(INSTALLED) handover; then \
+		status=0; $(INSTALLED) handover || status=$$?; \
+		if [ "$$status" -gt 4 ]; then \
+			echo "Hand-over ended unexpectedly (status $$status). Both builds remain in place."; \
+			echo "Check recovery copies and docs/installation.md before continuing."; \
+			exit 1; \
+		elif [ "$$status" -ne 0 ]; then \
 			echo "sudo rm -f $(SUCCESSOR)"; \
 			sudo rm -f $(SUCCESSOR); \
 			echo "The update was stopped; the installed build stays in place."; \
@@ -144,12 +161,12 @@ else
 			echo "  sudo mv -f $(SUCCESSOR) $(INSTALLED)"; \
 			exit 1; \
 		fi; \
-	fi
-	@if [ ! -e $(CONFIG) ]; then \
+	fi; \
+	if [ ! -e $(CONFIG) ]; then \
 		echo "sudo install -o root -g wheel -m 644 $(CONFIG_SAMPLE) $(CONFIG)"; \
 		sudo install -o root -g wheel -m 644 $(CONFIG_SAMPLE) $(CONFIG); \
-	fi
-	@if ! cmp -s completions/_$(BINARY) $(COMPLETION); then \
+	fi; \
+	if ! cmp -s completions/_$(BINARY) $(COMPLETION); then \
 		echo "sudo install -o root -g wheel -m 644 completions/_$(BINARY) $(COMPLETION)"; \
 		sudo install -o root -g wheel -m 644 completions/_$(BINARY) $(COMPLETION); \
 	fi
@@ -160,31 +177,34 @@ update: install
 
 verify:
 	@failed=0; \
+	verify_paths() { $(CHECK_PATHS) "$(INSTALLED)"; }; \
 	check() { if eval "$$2" >/dev/null 2>&1; then echo "ok    $$1"; else echo "FAIL  $$1"; failed=1; fi; }; \
 	check "$(INSTALLED) exists" '[ -f $(INSTALLED) ]'; \
 	check "binary is owned by root:wheel with mode 755" '[ "$$(stat -f "%Su:%Sg %Lp" $(INSTALLED))" = "root:wheel 755" ]'; \
 	check "$(INSTALL_DIR) is owned by root and not writable by others" '[ "$$(stat -f "%Su" $(INSTALL_DIR))" = root ] && [ $$(( 0$$(stat -f "%Lp" $(INSTALL_DIR)) & 022 )) -eq 0 ]'; \
-	check "signature is valid" 'codesign --verify --strict $(INSTALLED)'; \
-	check "hardened runtime is enabled" 'codesign --display --verbose $(INSTALLED) 2>&1 | grep -q "flags=.*runtime"'; \
 	check "'$(BINARY)' on PATH is the installed binary" '[ "$$(command -v $(BINARY))" = "$(INSTALLED)" ]'; \
 	check "no unfinished update is left behind ($(SUCCESSOR))" '[ ! -e $(SUCCESSOR) ]'; \
 	check "zsh completion is installed ($(COMPLETION))" '[ -f $(COMPLETION) ]'; \
 	check "$(CONFIG_DIR) is owned by root and not writable by others" '[ "$$(stat -f "%Su" $(CONFIG_DIR))" = root ] && [ $$(( 0$$(stat -f "%Lp" $(CONFIG_DIR)) & 022 )) -eq 0 ]'; \
+	check "trusted paths and ACLs, valid settings, valid signature and hardened runtime" 'verify_paths'; \
 	if [ -e $(CONFIG) ]; then \
 		check "settings file is owned by root" '[ "$$(stat -f "%Su" $(CONFIG))" = root ]'; \
 		check "settings file is not writable by group or others" '[ $$(( 0$$(stat -f "%Lp" $(CONFIG)) & 022 )) -eq 0 ]'; \
-		check "settings file is valid" '$(INSTALLED) list'; \
 	else \
 		echo "ok    no settings file, defaults apply"; \
 	fi; \
 	exit $$failed
 
 uninstall:
-	@if [ -x $(INSTALLED) ]; then \
+	@set -e; if [ -d "$(INSTALL_DIR)" ]; then \
+		exec 9<"$(INSTALL_DIR)"; \
+		/usr/bin/lockf -t 0 9 || { echo "Another keytap installation is in progress."; exit 1; }; \
+	fi; \
+	if [ -x $(INSTALLED) ]; then \
 		echo "Secrets that stay in the Keychain (service, account):"; \
 		$(INSTALLED) list || true; \
-		echo "Remove them all with 'make purge', or one with: security delete-generic-password -s <service> -a <account>"; \
-	fi
+		echo "To remove one, select its 'keychain-touchid secret' entry in the login keychain in Keychain Access."; \
+	fi; \
 	sudo rm -f $(INSTALLED) $(SUCCESSOR) $(CONFIG) $(COMPLETION)
 
 # Deleting a Keychain item needs no authentication, so the question guards only against a slip of the hand.
@@ -192,25 +212,7 @@ uninstall:
 purge:
 	@tool=$(INSTALLED); [ -x "$$tool" ] || tool=$(BUILT); \
 	if [ ! -x "$$tool" ]; then echo "No build of $(BINARY) to do it with; run 'make build' first."; exit 1; fi; \
-	secrets=$$("$$tool" list) || exit 1; \
-	if [ -z "$$secrets" ]; then echo "$(BINARY) has no secrets stored."; exit 0; fi; \
-	echo "Secrets stored by $(BINARY) (service, account):"; \
-	printf '%s\n' "$$secrets"; \
-	printf 'Type "delete" to remove them all from the Keychain: '; \
-	read -r answer; \
-	if [ "$$answer" != delete ]; then echo "Nothing was removed."; exit 1; fi; \
-	tab=$$(printf '\t'); \
-	printf '%s\n' "$$secrets" | { \
-		failed=0; \
-		while IFS="$$tab" read -r service account; do \
-			if "$$tool" delete -- "$$service" "$$account" </dev/null; then \
-				printf 'removed  %s (%s)\n' "$$service" "$$account"; \
-			else \
-				failed=1; \
-			fi; \
-		done; \
-		exit $$failed; \
-	} || { echo "Not everything could be removed; what is left can be deleted in Keychain Access."; exit 1; }
+	"$$tool" purge
 
 clean:
 	rm -rf .build

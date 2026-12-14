@@ -21,12 +21,17 @@ import Testing
             (InputError.unreadable("closed"), .failure),
             (StoreError.notFound, .notFound),
             (StoreError.duplicateItem, .failure),
+            (StoreError.changed, .failure),
+            (StoreError.ambiguousName, .failure),
             (StoreError.accessDenied, .authentication),
             (StoreError.locked, .failure),
             (StoreError.unexpected(errSecIO), .failure),
             (AuthenticationError(message: "cancelled"), .authentication),
             (SettingsError(message: "line 1: unknown setting"), .failure),
             (HandoverError(message: "the new build is missing"), .failure),
+            (PurgeError.cancelled, .failure),
+            (PurgeError.incomplete, .failure),
+            (OutputError.unsafeForTerminal, .failure),
             (CocoaError(.fileReadUnknown), .failure),
         ]
 
@@ -43,6 +48,7 @@ import Testing
         #expect(Failure(AuthenticationError(message: "cancelled")).message.hasSuffix("cancelled"))
         #expect(Failure(SettingsError(message: "line 3: oops")).message.hasSuffix("line 3: oops"))
         #expect(Failure(StoreError.unexpected(errSecIO)).message.contains("\(errSecIO)"))
-        #expect(Failure(StoreError.duplicateItem).message.contains("security delete-generic-password"))
+        #expect(Failure(StoreError.duplicateItem).message.contains("choose another name"))
+        #expect(!Failure(StoreError.duplicateItem).message.contains("delete-generic-password"))
     }
 }

@@ -37,11 +37,12 @@
 | Source file | Responsibility | Document |
 | --- | --- | --- |
 | `Main.swift` | Entry point: wires the parts together, turns an error into a message and an exit code | [commands.md](commands.md#a-run-from-start-to-end) |
+| `InstallationLock.swift` | Keep ordinary writes out of an update | [installation.md](installation.md#updating) |
 | `Arguments.swift` | Parses the command line, validates names | [commands.md](commands.md#arguments) |
-| `Commands.swift` | The flow of `get`, `set`, `delete`, `list`, `receive` | [commands.md](commands.md) |
+| `Commands.swift` | The flow of `get`, `set`, `delete`, `list`, `purge`, `receive` | [commands.md](commands.md) |
 | `SecretInput.swift` | Reads a secret from a pipe or a hidden prompt | [commands.md](commands.md#entering-a-secret) |
 | `ExitCode.swift` | Exit codes and the message for every error | [commands.md](commands.md#exit-codes) |
-| `KeychainStore.swift` | Keychain items: add, read, delete, list, remove any, replace, lock state, own or foreign | [keychain.md](keychain.md) |
+| `KeychainStore.swift` | Keychain items, name resolution, replacement, ownership and lock state | [keychain.md](keychain.md) |
 | `Authenticator.swift` | The authentication prompt and the policy behind it | [authentication.md](authentication.md) |
 | `Requester.swift` | What asked and where it was started, text safe to display, the prompt wording | [authentication.md](authentication.md#the-requesting-process) |
 | `ProcessAncestry.swift` | Reads a process, its arguments and its ancestors from the kernel | [authentication.md](authentication.md#how-the-processes-are-read) |
@@ -49,6 +50,7 @@
 | `SessionScope.swift` | Which terminal session a process belongs to | [reuse-window.md](reuse-window.md#session-scope) |
 | `Settings.swift` | Loads and checks the settings file | [settings.md](settings.md) |
 | `Handover.swift` | Moves the secrets to the build that replaces this one | [installation.md](installation.md#updating) |
-| `RootOwned.swift` | Whether a file can be changed by root only | [settings.md](settings.md#who-may-write-it) |
+| `RootOwned.swift` | Path permissions, ACLs, build signatures and hardened runtime | [settings.md](settings.md#who-may-write-it), [installation.md](installation.md#updating) |
 | `Makefile` | Build, test, coverage, lint, smoke, sign, install, stage, verify, uninstall | [installation.md](installation.md), [development.md](development.md#building-and-testing) |
+| `scripts/check-paths.sh` | Check paths, settings, signatures and hardened runtime before hand-over and during verification | [installation.md](installation.md#updating) |
 | `completions/_keytap` | zsh completion | [installation.md](installation.md#shell-completion) |

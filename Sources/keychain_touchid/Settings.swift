@@ -1,6 +1,6 @@
 import Foundation
 
-enum AuthPolicy: String, Equatable {
+enum AuthPolicy: String, Codable {
     /// Touch ID, Apple Watch or the Mac password.
     case any
     /// Touch ID only.
@@ -22,55 +22,20 @@ struct Settings: Equatable {
     let cacheSeconds: Int
     let policy: AuthPolicy
 
-    static func load(from path: String = defaultPath, requiredOwner: uid_t = 0) throws -> Settings {
-        try checkDirectory(of: path, requiredOwner: requiredOwner)
+    static func load(from path: String = defaultPath, trust: RootOwned = .system) throws -> Settings {
+        let file: FileHandle
 
-        // The checks and the read use one descriptor, so the file cannot be swapped in between.
-        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-
-        guard descriptor >= 0 else {
-            guard errno != ENOENT else {
+        do {
+            guard let opened = try trust.openFile(at: path) else {
                 return defaults
             }
 
-            throw SettingsError(message: "cannot open \(path): \(String(cString: strerror(errno)))")
+            file = opened
+        } catch {
+            throw SettingsError(message: error.message)
         }
-
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        var info = stat()
-
-        guard fstat(descriptor, &info) == 0 else {
-            throw SettingsError(message: "cannot inspect \(path): \(String(cString: strerror(errno)))")
-        }
-
-        try checkTrust(owner: info.st_uid, mode: info.st_mode, requiredOwner: requiredOwner)
 
         return try parse(String(decoding: try contents(of: file, at: path), as: UTF8.self))
-    }
-
-    /// Whoever can write the directory can remove the file, and the defaults would replace a stricter setting
-    /// without a word. So the directory is checked whether or not the file exists.
-    private static func checkDirectory(of path: String, requiredOwner: uid_t) throws {
-        let directory = URL(fileURLWithPath: path).deletingLastPathComponent().path
-        var info = stat()
-
-        guard lstat(directory, &info) == 0 else {
-            // Without the directory there is no file, and nothing in it to guard.
-            guard errno != ENOENT else {
-                return
-            }
-
-            throw SettingsError(message: "cannot inspect \(directory): \(String(cString: strerror(errno)))")
-        }
-
-        let problem = RootOwned.problem(
-            owner: info.st_uid, mode: info.st_mode, type: S_IFDIR, requiredOwner: requiredOwner)
-
-        guard problem == nil else {
-            throw SettingsError(
-                message: "\(directory) must be a directory owned by user id \(requiredOwner) "
-                    + "and not writable by group or others")
-        }
     }
 
     private static func contents(of file: FileHandle, at path: String) throws -> Data {
@@ -87,19 +52,6 @@ struct Settings: Equatable {
         }
 
         return data
-    }
-
-    static func checkTrust(owner: uid_t, mode: mode_t, requiredOwner: uid_t = 0) throws {
-        switch RootOwned.problem(owner: owner, mode: mode, type: S_IFREG, requiredOwner: requiredOwner) {
-        case .wrongType:
-            throw SettingsError(message: "the settings file is not a regular file")
-        case .wrongOwner:
-            throw SettingsError(message: "the settings file must be owned by user id \(requiredOwner)")
-        case .writableByOthers:
-            throw SettingsError(message: "the settings file must not be writable by group or others")
-        case nil:
-            return
-        }
     }
 
     static func parse(_ text: String) throws -> Settings {

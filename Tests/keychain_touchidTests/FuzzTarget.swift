@@ -58,7 +58,7 @@ enum FuzzTarget {
 
     private static func handoverRecord(_ input: [UInt8]) -> String? {
         do {
-            let (item, secret) = try HandoverRecord.decode(input)
+            let (item, secret, _) = try HandoverRecord.decode(input)
 
             guard (try? Arguments.item(service: item.service, account: item.account)) != nil else {
                 return "hand-over record accepted names the tool would not store"
@@ -109,7 +109,7 @@ enum FuzzTarget {
                 shown = [item.service, item.account]
             case let .list(service):
                 shown = service.map { [$0] } ?? []
-            case .handover, .receive:
+            case .handover, .receive, .purge:
                 shown = []
             }
 

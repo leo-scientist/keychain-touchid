@@ -5,11 +5,72 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+**Upgrading from 0.2.1.** Avoid `set`, `delete` and `make purge` while
+`make update` runs. The installed build sends the secrets. Version `0.2.1`
+does not create recovery copies or lock out concurrent writes. These
+protections apply when updating **from** `0.3.0` or later. See the
+[update guide](docs/installation.md#updating).
+
 ### Added
 
+- `keytap purge` lists the stored secrets by name and asks you to type
+  `delete` before removing them. `make purge` now runs this command.
 - Recipes for reading a secret from Proton Pass with a token stored by keytap, and for one command that every
   project calls in place of a password manager.
 - A diagram at the top of the README of what keytap guards against and how a read goes.
+
+### Fixed
+
+- An update checks both builds and settings before hand-over. Live installs
+  and uninstalls take an exclusive lock. An unfinished update is left intact.
+  Reinstalling an identical binary skips the copy.
+- A broken stderr pipe no longer overrides the command's exit code.
+- Reads, cache writes and deletion check the item's marker, names and
+  generation again in case another process edited them in place.
+- The manual recovery example preserves trailing line breaks and handles
+  service and account names that start with a dash.
+- `set` preserves other writers' changes during input and after removal.
+  It reports a failed write after removal even if the Keychain becomes unavailable.
+  `set`, `delete` and `purge` stop while the installer holds the lock.
+- The installer keeps the staged build if the sender crashes.
+  Each recovery copy records the original service in its Keychain comment.
+  A retry reports these copies and leaves them intact.
+- Rollback respects concurrent deletion of a confirmed item. `purge` skips
+  items replaced during confirmation.
+- `set` and cache writes leave unmarked Keychain items alone. The new sender
+  makes a recovery copy in the Keychain before deleting the original by reference.
+  Rollback preserves concurrent replacements and reports any remaining copies.
+- A Keychain lock during confirmation or transfer stops the update.
+- Commands find older Unicode spellings and report ambiguous names. `make purge`
+  uses the original names it listed, even when the displayed text differs.
+- The settings loader rejects a FIFO without waiting for a writer.
+- Gitleaks propagates a failed scan through `tee`. The Proton Pass recipe also
+  cleans up its temporary directory when logout fails.
+- Packaging handles spaces in `DESTDIR`. Zsh completion suggests names that
+  start with a dash only after `--`, including the literal account `--`.
+- Deletion guidance now identifies the intended keychain and item.
+
+### Security
+
+- Both builds must have valid signatures and hardened runtime before transfer.
+  The new sender checks the successor even when called directly.
+- `get` rejects an approval for a different generation before reading the
+  replacement's value. It checks the original Keychain reference before
+  printing a secret, even when a replacement has the same UUID.
+  A delayed write to stdout cannot approve a replacement with the same value.
+- A delayed `get` no longer leaves a cache record after `delete` or `purge`
+  removes the secret. Overlapping cache writes recheck the confirmation
+  time to preserve the newest valid approval.
+- Remembered approvals carry their original duration and policy. Time spent
+  reading the Keychain or writing the secret counts against that duration,
+  including fractions of a second. Expiry is checked after the final Keychain operation.
+  A successful `set` invalidates the old approval even if cache cleanup fails.
+- `get` rejects invalid UTF-8, control and formatting characters and line
+  separators on a terminal. Redirect output to a pipe or file for the exact bytes.
+- Settings, successor and installation checks cover ancestor directories and
+  macOS ACLs that grant modification rights.
 
 ## [0.2.1] - 2026-12-04
 
@@ -74,7 +135,8 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 First release. What it does is described in the [README](README.md).
 
-[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...HEAD
+[Unreleased]: https://github.com/leo-scientist/keychain-touchid/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.1...0.3.0
 [0.2.1]: https://github.com/leo-scientist/keychain-touchid/compare/0.2.0...0.2.1
 [0.2.0]: https://github.com/leo-scientist/keychain-touchid/compare/0.1.0...0.2.0
 [0.1.0]: https://github.com/leo-scientist/keychain-touchid/releases/tag/0.1.0

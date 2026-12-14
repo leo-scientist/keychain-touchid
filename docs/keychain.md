@@ -103,12 +103,29 @@ lists it leaves the item's creator reading the new value. Neither is acceptable,
 and the marker does not prove who created an item: any process can put it on an
 item of its own.
 
-So where an item is to be replaced — `set` on an existing secret, taking a secret
-back during a failed update — the tool removes whatever has the name and creates
-the item again. Between the removal and the creation another process can put an
-item of its own there; then the creation fails, that item is removed, and the
-creation is repeated, up to three times. The secret never lands in an item the
-tool did not create.
+When replacing a secret, `set` captures a reference to the marked item before
+asking for input. It removes only that item. If another writer takes the
+name, the command stops without deleting the other writer's value. A failure
+to create the replacement after removal is reported without a second lookup.
+Before printing a secret, saving an approval or deleting by reference, the
+store checks the marker, exact service and account bytes and generation
+again. A change to these attributes can leave a reference valid. The check
+and deletion are separate Keychain operations.
+Cache writes also leave unmarked items alone. A secret never lands in an
+item the tool did not create.
+
+During [hand-over](installation.md#updating), the installed build uses the
+reference returned with the value to delete that particular item. Each
+recovery copy and the corresponding item created by the successor carry the
+same transfer UUID in `kSecAttrGeneric`. The recovery copy also keeps the
+original service name in `kSecAttrComment`. A later update leaves the copy
+in place when the service is `keytap-recovered-<UUID>`, the UUID matches
+and the comment is present. An ordinary item with a similar name still transfers.
+Cleanup and rollback filter by the UUID as well as the marker, service and
+account. A fresh `set` assigns a
+new random UUID, even for the same value. This distinguishes concurrent
+writes and binds an approval to one generation of the item. The UUID is
+metadata and does not authorize a read.
 
 A locked keychain lets an item be removed but not created. Replacing an item
 there would lose the old value and store nothing, so it is refused before
@@ -119,11 +136,10 @@ anything is removed.
 | Operation | Keychain call | Notes |
 | --- | --- | --- |
 | add | `SecItemAdd` | No access object, so only the creator passes both checks |
-| read | `SecItemCopyMatching` returning data | The operation the two checks guard |
+| read | `SecItemCopyMatching` returning data, attributes and an item reference | The operation the two checks guard |
 | delete | `SecKeychainItemDelete` on the item's reference | Works for an item an earlier build stored; see [above](#what-another-program-can-do) |
-| list | `SecItemCopyMatching` returning attributes | Sorted by service, then account |
-| remove any | The same, without the marker | Only where the tool replaces an item it was entitled to: whatever has the name then is removed |
-| replace | remove any, then add | The only way an existing secret gets a new value; refused while the keychain is locked; see [Writing a secret](#writing-a-secret) |
+| list | `SecItemCopyMatching` returning attributes and references | Sorted by service, then account. `purge` uses the listed references |
+| replace | delete marked item, then add | Refused while the keychain is locked or the original marked item is missing. See [Writing a secret](#writing-a-secret) |
 
 Keychain status codes become `StoreError`:
 
