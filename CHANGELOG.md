@@ -5,6 +5,15 @@ versions follow [Semantic Versioning](https://semver.org/). `keytap --version` p
 
 ## [Unreleased]
 
+### Changed
+
+- Codecov comments on pull requests only when project coverage drops.
+
+### Security
+
+- The Scorecard workflow grants no permissions by default. Its analysis
+  job keeps the permissions it needs to publish results.
+
 ## [0.3.0] - 2026-12-14
 
 **Upgrading from 0.2.1.** Avoid `set`, `delete` and `make purge` while
