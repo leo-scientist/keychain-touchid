@@ -38,6 +38,9 @@ secrets anywhere in the history. Its container image is pinned by digest,
 which Dependabot does not update, so a new version means changing the tag and
 the digest in `.github/workflows/gitleaks.yml` by hand.
 
+[`codecov.yml`](../codecov.yml) limits Codecov comments to pull requests
+that lower project coverage.
+
 `make build`, and so `make install`, adds `SWIFTFLAGS` to the Swift compiler's
 flags and `LDFLAGS` to the linker's, from the command line or the environment.
 `LDFLAGS` go to the clang driver that links, so they take their usual form:
