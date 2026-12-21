@@ -5,3 +5,12 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # CodeQL requires init and analyze to run at the same version.
+    groups:
+      codeql:
+        patterns:
+          - "github/codeql-action/*"
+      codeql-security:
+        applies-to: security-updates
+        patterns:
+          - "github/codeql-action/*"
